@@ -15,7 +15,7 @@ It runs on the machine that hosts VIREÁX and is reached from the phone over Tai
 ## Run it
 
 ```bash
-git clone https://github.com/Civilisation-one/VIREAX.git
+git clone https://github.com/CV1admin/viraex.git VIREAX
 cd VIREAX
 VIREAX_URL=http://127.0.0.1:8000 python3 serve.py
 ```
