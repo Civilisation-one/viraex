@@ -49,6 +49,13 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+# Windows: console/log output may default to a legacy code page that can't print "Á" or "→".
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    except Exception:
+        pass
+
 HERE = Path(__file__).resolve().parent
 UPSTREAM = os.environ.get("VIREAX_URL", "http://127.0.0.1:8000").rstrip("/")
 UPSTREAM_KEY = os.environ.get("VIREAX_KEY", "")
@@ -121,7 +128,7 @@ def write_private(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=1)
     os.replace(tmp, path)
 
@@ -136,7 +143,7 @@ class Config:
         self.path = path
         self.lock = threading.RLock()
         try:
-            self.data = json.loads(path.read_text())
+            self.data = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             self.data = {}
         d = self.data
@@ -269,7 +276,7 @@ class Ledger:
 
     def _load(self):
         try:
-            d = json.loads(self.path.read_text())
+            d = json.loads(self.path.read_text(encoding="utf-8"))
             d.setdefault("days", {})
             for p in PROVIDERS:
                 d["providers"].setdefault(p, self._row())

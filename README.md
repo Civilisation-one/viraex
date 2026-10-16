@@ -22,6 +22,19 @@ VIREAX_URL=http://127.0.0.1:8000 python3 serve.py
 
 On first start the server prints a **console token**. On the phone, open `http://notyour:8080` (your machine's Tailscale name), go to **Settings → Chat**, enter the token, then add provider keys under **Settings → Providers**. In Chrome, use ⋮ → **Add to Home screen** to open it like an app.
 
+### Windows
+
+```powershell
+git clone https://github.com/CV1admin/viraex.git $HOME\VIREAX
+cd $HOME\VIREAX
+powershell -ExecutionPolicy Bypass -File deploy\windows\start.ps1           # try it in a window
+powershell -ExecutionPolicy Bypass -File deploy\windows\install-autostart.ps1   # as Administrator: start at sign-in
+```
+
+`install-autostart.ps1` opens the port to Tailscale devices only (100.64.0.0/10), registers a "VIREAX Console" task that starts at sign-in and restarts on failure, starts it, and prints the console token and phone link. Data and logs go to `%LOCALAPPDATA%\VIREAX-Console`. Add `-VireaxUrl http://127.0.0.1:PORT` if VIREÁX isn't on port 8000, and `-Uninstall` to remove the task and firewall rule.
+
+### Linux
+
 To keep it running, use the systemd unit in [`deploy/vireax-console.service`](deploy/vireax-console.service). Edit the user and paths first; the file has the install commands.
 
 ## Configuration
