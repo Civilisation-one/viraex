@@ -25,12 +25,22 @@ $data = Join-Path $env:LOCALAPPDATA "VIREAX-Console"
 New-Item -ItemType Directory -Force -Path $data | Out-Null
 
 # Find a real Python 3 (skips the Microsoft Store placeholder).
+# Checks PATH first, then the standard install folders, since the installer
+# doesn't add Python to PATH unless that box is ticked.
+$candidates = @("py", "python", "python3")
+foreach ($base in @("$env:LOCALAPPDATA\Programs\Python", "$env:ProgramFiles", "${env:ProgramFiles(x86)}")) {
+    if (-not $base -or -not (Test-Path $base)) { continue }
+    $candidates += @(Get-ChildItem -Path $base -Filter "Python3*" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName "python.exe" } | Where-Object { Test-Path $_ })
+    $launcher = Join-Path $base "Launcher\py.exe"
+    if (Test-Path $launcher) { $candidates += $launcher }
+}
 $python = $null
-foreach ($candidate in @("py", "python", "python3")) {
+foreach ($candidate in $candidates) {
     $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
     if (-not $cmd -or $cmd.Source -like "*WindowsApps*") { continue }
     $extra = @()
-    if ($candidate -eq "py") { $extra = @("-3") }
+    if ($cmd.Source -like "*\py.exe") { $extra = @("-3") }
     $version = & $cmd.Source @extra --version 2>&1
     if ($LASTEXITCODE -eq 0 -and "$version" -match "Python 3\.(\d+)") {
         if ([int]$Matches[1] -ge 8) { $python = @($cmd.Source) + $extra; break }
