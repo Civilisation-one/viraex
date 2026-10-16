@@ -1,0 +1,24 @@
+# systemd unit for the VIREÁX Console.
+# Install:  sudo cp deploy/vireax-console.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now vireax-console
+# Token:    journalctl -u vireax-console | grep "console token"
+[Unit]
+Description=VIREÁX Console (phone chat app and AI gateway)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+# Change User and the paths to match where you cloned the repo.
+User=marek
+WorkingDirectory=/opt/VIREAX
+Environment=VIREAX_URL=http://127.0.0.1:8000
+Environment=PORT=8080
+Environment=DATA_DIR=/var/lib/vireax-console
+ExecStart=/usr/bin/python3 /opt/VIREAX/serve.py
+Restart=on-failure
+RestartSec=3
+StateDirectory=vireax-console
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>VIREÁX Console</title>
+<meta name="theme-color" content="#0c1013" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#eef2f4" media="(prefers-color-scheme: light)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Unbounded:wght@500;700&display=swap">
+<style>
+/* Layout: one-screen app — sticky header with context gauge, scrolling transcript, composer pinned to the bottom. Dark-first. */
+:root {
+  --bg: #0c1013;
+  --surface: #141a1f;
+  --raised: #1b232a;
+  --line: #26313a;
+  --fg: #e3e9ed;
+  --muted: #8796a2;
+  --accent: #7cc4e4;
+  --accent-ink: #06222f;
+  --you: #1d3a4a;
+  --ok: #5fcf9a;
+  --warn: #e7b65c;
+  --bad: #ef7a6e;
+  --p-anthropic: #e0956b; --p-openai: #6fd1b0; --p-google: #7aa7f0;
+  --p-mistral: #f0b65c; --p-xai: #c9a0f0; --p-deepseek: #ef8fb0; --p-other: #8796a2;
+  --display: "Unbounded", "Arial Black", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #eef2f4; --surface: #ffffff; --raised: #f5f8fa; --line: #d5dde3;
+    --fg: #121a20; --muted: #5a6873; --accent: #1d6c91; --accent-ink: #ffffff;
+    --you: #d6e9f3; --ok: #1f8a5b; --warn: #a86f0c; --bad: #c2412f;
+  --p-anthropic: #b4552a; --p-openai: #1d8a68; --p-google: #2f62c9;
+  --p-mistral: #a8700a; --p-xai: #7a45c2; --p-deepseek: #b83a6c; --p-other: #5a6873;
+    color-scheme: light;
+  }
+}
+:root[data-theme="light"] {
+  --bg: #eef2f4; --surface: #ffffff; --raised: #f5f8fa; --line: #d5dde3;
+  --fg: #121a20; --muted: #5a6873; --accent: #1d6c91; --accent-ink: #ffffff;
+  --you: #d6e9f3; --ok: #1f8a5b; --warn: #a86f0c; --bad: #c2412f;
+  --p-anthropic: #b4552a; --p-openai: #1d8a68; --p-google: #2f62c9;
+  --p-mistral: #a8700a; --p-xai: #7a45c2; --p-deepseek: #b83a6c; --p-other: #5a6873;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 15px/1.55 var(--body);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.app {
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Header */
+.top {
+  display: flex; align-items: center; gap: 12px;
+  padding-block: 10px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.brand { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.wordmark {
+  font-family: var(--display); font-weight: 700; font-size: 18px;
+  letter-spacing: 0.14em; line-height: 1.1;
+}
+.status {
+  display: flex; align-items: center; gap: 6px;
+  font: 500 11px/1.3 var(--mono); color: var(--muted);
+  letter-spacing: 0.04em; text-transform: uppercase;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.ok { background: var(--ok); }
+.dot.busy { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.dot.bad { background: var(--bad); }
+@keyframes pulse { 50% { opacity: 0.3; } }
+
+.iconbtn {
+  width: 40px; height: 40px; flex: none;
+  display: grid; place-items: center;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface);
+}
+.iconbtn svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Context gauge */
+.gauge {
+  padding-block: 8px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  border-bottom: 1px solid var(--line);
+  display: grid; gap: 6px;
+  font: 400 11.5px/1.3 var(--mono); color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.gauge-row { display: flex; justify-content: space-between; gap: 12px; }
+.gauge-row b { color: var(--fg); font-weight: 500; }
+.bar { height: 4px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s ease; }
+.bar.high > i { background: var(--warn); }
+.bar.full > i { background: var(--bad); }
+
+/* Transcript */
+.log {
+  overflow-y: auto; overscroll-behavior: contain;
+  padding-block: 16px 24px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: flex; flex-direction: column; gap: 14px;
+  -webkit-overflow-scrolling: touch;
+}
+.msg { display: flex; flex-direction: column; gap: 4px; max-width: 100%; min-width: 0; }
+.msg .who {
+  font: 500 10.5px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--muted);
+}
+.msg .body { min-width: 0; overflow-wrap: anywhere; }
+.msg.user { align-items: flex-end; }
+.msg.user .body {
+  background: var(--you); padding: 9px 13px; border-radius: 14px 14px 4px 14px;
+  max-width: 86%; white-space: pre-wrap;
+}
+.msg.bot .who { color: var(--accent); }
+.msg.bot .body p { margin: 0 0 0.6em; }
+.msg.bot .body p:last-child { margin-bottom: 0; }
+.msg.bot .body code {
+  font: 13px/1.4 var(--mono); background: var(--raised);
+  padding: 1px 5px; border-radius: 4px;
+}
+.msg.bot .body pre {
+  margin: 0.5em 0; padding: 10px 12px; overflow-x: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+}
+.msg.bot .body pre code { background: none; padding: 0; font-size: 12.5px; white-space: pre; }
+.msg.out .body { opacity: 0.45; }
+.msg.err .body {
+  border-left: 3px solid var(--bad); padding: 6px 10px;
+  background: var(--surface); border-radius: 0 8px 8px 0;
+  font: 13px/1.45 var(--mono);
+}
+.msg .actions { display: flex; gap: 8px; }
+.chip {
+  border: 1px solid var(--line); background: var(--surface);
+  border-radius: 999px; padding: 6px 12px; font-size: 13px;
+}
+.cursor::after {
+  content: "▍"; color: var(--accent); animation: pulse 0.9s steps(2) infinite;
+}
+.divider {
+  font: 500 10.5px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--muted); display: flex; align-items: center; gap: 10px;
+}
+.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+
+.empty { margin: auto 0; display: grid; gap: 14px; padding-bottom: 20px; }
+.empty h2 {
+  font: 700 26px/1.15 var(--display); letter-spacing: 0.04em; margin: 0;
+  text-wrap: balance;
+}
+.empty p { margin: 0; color: var(--muted); max-width: 34ch; }
+.empty .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Composer */
+.composer {
+  padding-top: 8px;
+  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
+  display: flex; gap: 8px; align-items: flex-end;
+}
+.composer textarea {
+  flex: 1; min-width: 0; resize: none;
+  min-height: 44px; max-height: 40vh;
+  padding: 11px 14px; border-radius: 22px;
+  border: 1px solid var(--line); background: var(--surface);
+  line-height: 1.4; font-size: 16px;
+}
+.composer textarea::placeholder { color: var(--muted); }
+.send {
+  width: 44px; height: 44px; flex: none; border-radius: 50%; border: 0;
+  background: var(--accent); color: var(--accent-ink);
+  display: grid; place-items: center;
+}
+.send:disabled { opacity: 0.4; }
+.send svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Settings sheet */
+.scrim { position: fixed; inset: 0; background: rgb(0 0 0 / 0.5); z-index: 20; }
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 21;
+  max-height: 88%; overflow-y: auto;
+  background: var(--surface); border-top: 1px solid var(--line);
+  border-radius: 18px 18px 0 0;
+  padding-top: 18px;
+  padding-bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 14px;
+}
+.sheet h3 { margin: 0; font: 700 15px/1.2 var(--display); letter-spacing: 0.08em; }
+.field { display: grid; gap: 5px; }
+.field label {
+  font: 500 11px/1.2 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted);
+}
+.field input, .field textarea, .field select {
+  width: 100%; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); font-size: 16px;
+}
+.field textarea { min-height: 90px; resize: vertical; line-height: 1.4; }
+.field small { color: var(--muted); font-size: 12.5px; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.toggle input { width: 22px; height: 22px; accent-color: var(--accent); }
+.sheet-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.btn {
+  flex: 1; min-width: 120px; padding: 11px 14px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--raised); font-weight: 500;
+}
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.btn.danger { color: var(--bad); }
+.test-out { font: 12.5px/1.45 var(--mono); color: var(--muted); min-height: 1.4em; overflow-wrap: anywhere; }
+
+/* Token usage */
+.usage-row {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  width: 100%; padding: 0; border: 0; background: none; text-align: left;
+  font: inherit; color: var(--muted);
+}
+.usage-row b { color: var(--fg); font-weight: 500; }
+.stack { display: flex; height: 4px; border-radius: 2px; overflow: hidden; background: var(--raised); gap: 1px; }
+.stack > i { display: block; height: 100%; }
+.usage-total { display: grid; gap: 2px; }
+.usage-total .big {
+  font: 700 34px/1.05 var(--display); letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.usage-total .sub { font: 12px/1.4 var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.prov-list { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.prov {
+  display: grid; grid-template-columns: 10px 1fr auto; column-gap: 10px; row-gap: 5px;
+  align-items: center; padding-block: 10px; border-top: 1px solid var(--line);
+}
+.prov .sw { width: 10px; height: 10px; border-radius: 3px; }
+.prov .name { font-weight: 600; min-width: 0; }
+.prov .tot { font: 500 14px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.prov .meta {
+  grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 12px;
+  font: 11.5px/1.3 var(--mono); color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.prov .pbar { grid-column: 2 / -1; height: 3px; border-radius: 2px; background: var(--raised); overflow: hidden; }
+.prov .pbar > i { display: block; height: 100%; }
+.prov.zero .name, .prov.zero .tot { color: var(--muted); }
+.est { color: var(--warn); }
+.confirm-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; font-size: 13.5px; }
+
+/* Cost preview */
+.dock { border-top: 1px solid var(--line); background: var(--bg); }
+.cost {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding-block: 8px 0;
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+  border: 0; background: none; text-align: left;
+  font: 12px/1.35 var(--mono); color: var(--muted); font-variant-numeric: tabular-nums;
+}
+.cost .tok { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cost .tok b { color: var(--fg); font-weight: 500; }
+.cost .usd {
+  flex: none; color: var(--fg); font-weight: 500;
+  padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface);
+}
+.cost .usd small { color: var(--muted); font-weight: 400; margin-left: 4px; }
+.breakdown { display: grid; gap: 6px; margin: 0; font: 12.5px/1.35 var(--mono); font-variant-numeric: tabular-nums; }
+.breakdown div { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); }
+.breakdown dd { margin: 0; color: var(--fg); }
+.breakdown dt { margin: 0; }
+.breakdown .sum { border-top: 1px solid var(--line); padding-top: 6px; }
+.breakdown .sum dt, .breakdown .sum dd { color: var(--fg); font-weight: 500; }
+.model-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.model {
+  display: grid; grid-template-columns: 10px 1fr auto; column-gap: 10px; row-gap: 3px; align-items: center;
+  padding-block: 10px; border-top: 1px solid var(--line); cursor: pointer;
+}
+.model input[type=radio] { position: absolute; opacity: 0; pointer-events: none; }
+.model .sw { width: 10px; height: 10px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--line); }
+.model .nm { font-weight: 500; min-width: 0; }
+.model .price { grid-column: 2; font: 11.5px/1.3 var(--mono); color: var(--muted); }
+.model .range { grid-row: 1 / span 2; grid-column: 3; text-align: right; font: 500 13.5px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+.model .range small { display: block; font-weight: 400; font-size: 11px; color: var(--muted); }
+.model.sel .nm { color: var(--accent); }
+.model.sel .sw { box-shadow: inset 0 0 0 3px var(--accent); }
+.model .edit { grid-column: 2 / -1; display: flex; gap: 8px; }
+.model .edit input {
+  width: 100%; min-width: 0; padding: 6px 8px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); font: 14px var(--mono);
+}
+.model .edit label { flex: 1; display: grid; gap: 2px; font: 10.5px/1 var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+.group-h {
+  font: 500 10.5px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase;
+  padding-top: 14px; padding-bottom: 2px; display: flex; align-items: center; gap: 8px; color: var(--muted);
+}
+.group-h i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+
+/* Settings page */
+.page {
+  position: fixed; inset: 0; z-index: 30; background: var(--bg);
+  display: grid; grid-template-rows: auto auto 1fr;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.page-top {
+  display: flex; align-items: center; gap: 12px; padding-block: 10px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.page-top h2 { margin: 0; flex: 1; font: 700 17px/1.2 var(--display); letter-spacing: 0.1em; }
+.saved { font: 12px/1.2 var(--mono); color: var(--ok); }
+.tabs {
+  display: flex; gap: 4px; border-bottom: 1px solid var(--line);
+  padding-left: max(12px, env(safe-area-inset-left, 0px));
+  padding-right: max(12px, env(safe-area-inset-right, 0px));
+}
+.tabs button {
+  flex: 1; padding: 11px 6px 10px; border: 0; background: none; color: var(--muted);
+  font: 500 14px/1 var(--body); border-bottom: 2px solid transparent; margin-bottom: -1px;
+}
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.page-body {
+  overflow-y: auto; overscroll-behavior: contain;
+  padding-top: 16px;
+  padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.tab { display: grid; gap: 14px; max-width: 640px; margin: 0 auto; }
+.tab h4 {
+  margin: 8px 0 0; font: 500 11px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted);
+}
+.banner {
+  border: 1px solid var(--warn); border-radius: 10px; padding: 10px 12px;
+  font-size: 13.5px; background: var(--surface);
+}
+.banner b { color: var(--warn); }
+
+/* switch */
+.switch { position: relative; width: 44px; height: 26px; flex: none; display: inline-block; }
+.switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; z-index: 1; }
+.switch span {
+  position: absolute; inset: 0; border-radius: 13px; background: var(--raised);
+  border: 1px solid var(--line); transition: background .2s;
+}
+.switch span::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--muted); transition: transform .2s, background .2s;
+}
+.switch input:checked + span { background: var(--accent); border-color: transparent; }
+.switch input:checked + span::after { transform: translateX(18px); background: var(--accent-ink); }
+.switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.switch.danger input:checked + span { background: var(--bad); }
+
+/* provider cards */
+.pcard {
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+  padding: 14px; display: grid; gap: 12px;
+}
+.pcard.off { opacity: 0.72; }
+.pc-head { display: flex; align-items: center; gap: 10px; }
+.pc-head .sw { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.pc-head h3 { margin: 0; flex: 1; font: 600 15.5px/1.2 var(--body); min-width: 0; }
+.tag {
+  font: 500 11px/1 var(--mono); padding: 5px 8px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+}
+.tag.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.tag.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.tag.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.meter { display: grid; gap: 5px; font: 12px/1.3 var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.meter .mrow { display: flex; justify-content: space-between; gap: 10px; }
+.meter b { color: var(--fg); font-weight: 500; }
+.meter .bar { height: 5px; }
+.pcard details summary { font: 12.5px/1.3 var(--mono); color: var(--muted); cursor: pointer; }
+.pcard details[open] summary { margin-bottom: 8px; }
+.dollar { position: relative; }
+.dollar::before { content: "$"; position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 15px; pointer-events: none; }
+.dollar input { padding-left: 24px !important; }
+
+/* spending */
+.spend-hero { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.spend-hero > div {
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+  padding: 14px; display: grid; gap: 6px; min-width: 0;
+}
+.spend-hero .lbl { font: 500 11px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.spend-hero .big { font: 700 24px/1.1 var(--display); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.spend-hero .sub { font: 11.5px/1.3 var(--mono); color: var(--muted); }
+.kill {
+  display: flex; align-items: center; gap: 14px; padding: 14px; border-radius: 14px;
+  border: 1px solid var(--line); background: var(--surface);
+}
+.kill.on { border-color: var(--bad); }
+.kill div { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.kill small { color: var(--muted); font-size: 12.5px; }
+.spend-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.spend-list li {
+  display: grid; grid-template-columns: 10px 1fr auto auto; gap: 4px 12px; align-items: center;
+  padding-block: 9px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums;
+}
+.spend-list .sw { width: 10px; height: 10px; border-radius: 3px; }
+.spend-list .v { font: 13px/1.2 var(--mono); text-align: right; }
+.spend-list .v small { display: block; font-size: 10.5px; color: var(--muted); }
+.spend-list .flag { grid-column: 2 / -1; font: 11.5px/1.3 var(--mono); color: var(--warn); }
+.cost .usd.over { border-color: var(--bad); color: var(--bad); }
+.usage-row .paused { color: var(--bad); font-weight: 500; }
+
+@media (max-width: 360px) { .spend-hero { grid-template-columns: 1fr; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <div>
+    <header class="top">
+      <div class="brand">
+        <span class="wordmark">VIREÁX</span>
+        <span class="status"><span class="dot" id="dot"></span><span id="statusText">Not contacted yet</span></span>
+      </div>
+      <button class="iconbtn" id="newBtn" aria-label="New conversation">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <button class="iconbtn" id="setBtn" aria-label="Settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+    </header>
+    <div class="gauge" aria-live="polite">
+      <div class="gauge-row">
+        <span>Context <b id="ctxUsed">0</b> / <span id="ctxMax">32,000</span> tok</span>
+        <span id="ctxNote">0 messages</span>
+      </div>
+      <div class="bar" id="bar"><i id="barFill"></i></div>
+      <button class="usage-row" id="usageBtn" type="button" aria-label="Token usage by provider">
+        <span>API total <b id="usageTotal">–</b> tok</span>
+        <span id="usageNote">6 providers ›</span>
+      </button>
+      <div class="stack" id="usageStack" aria-hidden="true"></div>
+    </div>
+  </div>
+
+  <main class="log" id="log" aria-live="polite"></main>
+
+  <div class="dock">
+  <button class="cost" id="costBar" type="button" hidden aria-label="Request cost details">
+    <span class="tok" id="costTok"></span>
+    <span class="usd" id="costUsd"></span>
+  </button>
+  <form class="composer" id="composer">
+    <textarea id="input" rows="1" placeholder="Message VIREÁX" aria-label="Message"></textarea>
+    <button class="send" id="sendBtn" type="submit" aria-label="Send">
+      <svg viewBox="0 0 24 24" id="sendIcon"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </button>
+  </form>
+  </div>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<section class="page" id="settings" hidden aria-label="Settings">
+  <header class="page-top">
+    <button class="iconbtn" id="setBack" type="button" aria-label="Back to chat">
+      <svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg>
+    </button>
+    <h2>Settings</h2>
+    <span class="saved" id="savedNote" aria-live="polite"></span>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button type="button" role="tab" id="tb-chat" data-tab="chat" aria-selected="true">Chat</button>
+    <button type="button" role="tab" id="tb-providers" data-tab="providers" aria-selected="false">Providers</button>
+    <button type="button" role="tab" id="tb-spending" data-tab="spending" aria-selected="false">Spending</button>
+  </nav>
+  <div class="page-body">
+
+    <div class="tab" id="tab-chat" role="tabpanel">
+      <div class="banner" id="tokenBanner" hidden><b>Not unlocked.</b> Enter the console token printed in the server's terminal when it starts. Chats, keys and budgets need it.</div>
+      <div class="field">
+        <label for="sToken">Console token</label>
+        <input id="sToken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label for="sModel">Chat model</label>
+        <input id="sModel" type="text" list="modelList" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <datalist id="modelList"></datalist>
+        <small>"vireax" talks to VIREÁX. A provider's model goes straight to that provider when its key is saved under Providers; otherwise VIREÁX handles it.</small>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label for="sLimit">Context limit</label>
+          <input id="sLimit" type="number" inputmode="numeric" min="1000" step="1000">
+        </div>
+        <div class="field">
+          <label for="sReserve">Max reply tokens</label>
+          <input id="sReserve" type="number" inputmode="numeric" min="16" step="256">
+        </div>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label for="sTemp">Temperature</label>
+          <input id="sTemp" type="number" inputmode="decimal" min="0" max="2" step="0.1">
+        </div>
+        <div class="toggle" style="align-self:end;padding-bottom:8px">
+          <label for="sStream">Stream replies</label>
+          <input id="sStream" type="checkbox">
+        </div>
+      </div>
+      <div class="field">
+        <label for="sSystem">System prompt</label>
+        <textarea id="sSystem" placeholder="Standing instructions sent with every request"></textarea>
+      </div>
+      <details>
+        <summary class="test-out" style="cursor:pointer">VIREÁX connection</summary>
+        <div style="display:grid;gap:14px;margin-top:12px">
+          <div class="field">
+            <label for="sEndpoint">Endpoint</label>
+            <input id="sEndpoint" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <small>Relative paths go through this server. OpenAI-style chat API expected.</small>
+          </div>
+          <div class="field">
+            <label for="sKey">VIREÁX key (optional)</label>
+            <input id="sKey" type="password" autocomplete="off">
+            <small>Stored on this phone. Leave empty if the server adds it.</small>
+          </div>
+        </div>
+      </details>
+      <div class="test-out" id="testOut"></div>
+      <div class="sheet-actions">
+        <button class="btn" id="testBtn" type="button">Test chat</button>
+        <button class="btn primary" id="saveBtn" type="button">Save</button>
+      </div>
+      <div class="sheet-actions">
+        <button class="btn danger" id="clearBtn" type="button">Clear conversation</button>
+      </div>
+    </div>
+
+    <div class="tab" id="tab-providers" role="tabpanel" hidden>
+      <p class="test-out" style="margin:0">Keys are stored on the console server (notyour), never on this phone. Only the last four characters are shown.</p>
+      <div id="provCards" style="display:grid;gap:12px"></div>
+    </div>
+
+    <div class="tab" id="tab-spending" role="tabpanel" hidden>
+      <div class="spend-hero">
+        <div>
+          <span class="lbl">Today</span>
+          <span class="big" id="spToday">–</span>
+          <span class="sub" id="spTodayOf">no daily limit</span>
+          <div class="bar" id="spTodayBar"><i></i></div>
+        </div>
+        <div>
+          <span class="lbl" id="spMonthLbl">This month</span>
+          <span class="big" id="spMonth">–</span>
+          <span class="sub" id="spMonthOf">no monthly limit</span>
+          <div class="bar" id="spMonthBar"><i></i></div>
+        </div>
+      </div>
+      <div class="kill" id="killBox">
+        <div><b>Stop all spending</b><small>Every chat and every GIR budget check is refused until you switch this off.</small></div>
+        <label class="switch danger"><input type="checkbox" id="gPaused" aria-label="Stop all spending"><span></span></label>
+      </div>
+      <h4>Limits for all providers combined</h4>
+      <div class="row2">
+        <div class="field"><label for="gDaily">Daily limit</label><div class="dollar"><input id="gDaily" type="number" inputmode="decimal" min="0" step="0.5" placeholder="none"></div></div>
+        <div class="field"><label for="gMonthly">Monthly limit</label><div class="dollar"><input id="gMonthly" type="number" inputmode="decimal" min="0" step="5" placeholder="none"></div></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label for="gRequest">Per-request cap</label><div class="dollar"><input id="gRequest" type="number" inputmode="decimal" min="0" step="0.01" placeholder="none"></div></div>
+        <div class="field"><label for="gMaxOut">Server max reply</label><input id="gMaxOut" type="number" inputmode="numeric" min="16" step="256"></div>
+      </div>
+      <div class="test-out" id="gOut"></div>
+      <div class="sheet-actions"><button class="btn primary" id="gSave" type="button">Save limits</button></div>
+      <h4>By provider</h4>
+      <ul class="spend-list" id="spList"></ul>
+      <div class="test-out" id="spLive">Live · refreshes every 5 seconds</div>
+    </div>
+
+  </div>
+</section>
+
+<section class="sheet" id="usageSheet" hidden aria-label="Token usage">
+  <h3>Token usage</h3>
+  <div class="usage-total">
+    <span class="big" id="uBig">–</span>
+    <span class="sub" id="uSub">Loading…</span>
+  </div>
+  <ul class="prov-list" id="provList"></ul>
+  <div class="test-out" id="uFoot"></div>
+  <div class="sheet-actions">
+    <button class="btn" id="uRefresh" type="button">Refresh</button>
+    <button class="btn danger" id="uReset" type="button">Reset counters</button>
+  </div>
+  <div class="confirm-row" id="uConfirm" hidden>
+    <span>Zero all provider counters?</span>
+    <button class="btn danger" id="uResetYes" type="button">Reset</button>
+    <button class="btn" id="uResetNo" type="button">Cancel</button>
+  </div>
+</section>
+
+<section class="sheet" id="costSheet" hidden aria-label="Request cost">
+  <h3>Request cost</h3>
+  <dl class="breakdown" id="cBreak"></dl>
+  <div class="test-out" id="cNote"></div>
+  <ul class="model-list" id="cModels"></ul>
+  <div class="test-out">Prices in USD per million tokens, checked 15 Oct 2026. Token counts are estimates; the provider's own count can differ by about 10–20%.</div>
+  <div class="sheet-actions">
+    <button class="btn" id="cEdit" type="button">Edit prices</button>
+    <button class="btn" id="cDefaults" type="button" hidden>Restore defaults</button>
+    <button class="btn primary" id="cDone" type="button">Done</button>
+  </div>
+</section>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const DEFAULTS = {
+    endpoint: "/api/v1/chat/completions",
+    model: "vireax",
+    limit: 32000,
+    reserve: 1024,
+    temp: 0.7,
+    key: "",
+    system: "",
+    token: "",
+    stream: true,
+  };
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  };
+  let cfg = Object.assign({}, DEFAULTS, store.get("vx.cfg", {}));
+  let msgs = store.get("vx.msgs", []);          // [{role, content}]
+  let busy = false, ctrl = null;
+
+  // ---- token estimate & context trimming ----
+  // Rough BPE-style estimate: ~4 chars/token for Latin text, ~1 token per CJK char, ~2 chars/token other scripts.
+  function est(t) {
+    t = t || "";
+    const cjk = (t.match(/[぀-ヿ㐀-鿿가-힯]/g) || []).length;
+    const other = (t.match(/[^\x00-\x7f]/g) || []).length - cjk;
+    const ascii = t.length - cjk - other;
+    return Math.ceil(ascii / 4 + cjk + other / 2) + 4;
+  }
+  function contextWindow(list = msgs) {
+    const msgs_ = list;
+    const budget = Math.max(0, cfg.limit - cfg.reserve - (cfg.system ? est(cfg.system) : 0));
+    let used = 0, start = msgs_.length;
+    for (let i = msgs_.length - 1; i >= 0; i--) {
+      const c = est(msgs_[i].content);
+      if (used + c > budget && start < msgs_.length) break;
+      used += c; start = i;
+    }
+    return { start, used: used + (cfg.system ? est(cfg.system) : 0) };
+  }
+  function updateGauge() {
+    const { start, used } = contextWindow();
+    const pct = Math.min(100, (used / Math.max(1, cfg.limit)) * 100);
+    $("ctxUsed").textContent = used.toLocaleString();
+    $("ctxMax").textContent = Number(cfg.limit).toLocaleString();
+    $("barFill").style.width = pct + "%";
+    $("bar").className = "bar" + (pct > 95 ? " full" : pct > 75 ? " high" : "");
+    const dropped = start;
+    $("ctxNote").textContent = dropped
+      ? `${dropped} older outside context`
+      : `${msgs.length} message${msgs.length === 1 ? "" : "s"}`;
+    return start;
+  }
+
+  // ---- rendering ----
+  const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  function inline(s) {
+    return s
+      .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+  }
+  function md(src) {
+    const parts = src.split("```");
+    return parts.map((p, i) => {
+      if (i % 2) return "<pre><code>" + esc(p.replace(/^[\w+-]*\n/, "")) + "</code></pre>";
+      return p.split(/\n{2,}/).map((para) => para.trim() ? "<p>" + inline(esc(para.trim())).replace(/\n/g, "<br>") + "</p>" : "").join("");
+    }).join("");
+  }
+  function bubble(role, content, extra = "") {
+    const el = document.createElement("div");
+    el.className = `msg ${role === "user" ? "user" : "bot"} ${extra}`;
+    el.innerHTML = `<span class="who">${role === "user" ? "You" : "VIREÁX"}</span><div class="body"></div>`;
+    const body = el.querySelector(".body");
+    if (role === "user") body.textContent = content; else body.innerHTML = md(content);
+    return el;
+  }
+  function render() {
+    const log = $("log");
+    log.innerHTML = "";
+    const start = updateGauge();
+    if (!msgs.length) {
+      const e = document.createElement("div");
+      e.className = "empty";
+      e.innerHTML = `<h2>Channel open.</h2><p>Messages go to VIREÁX over your tailnet. Older turns fall out of context automatically when the limit is reached.</p><div class="chips"></div>`;
+      ["Are you online?", "What are you running right now?", "Summarise your current state"].forEach((t) => {
+        const b = document.createElement("button");
+        b.className = "chip"; b.type = "button"; b.textContent = t;
+        b.onclick = () => { $("input").value = t; send(); };
+        e.querySelector(".chips").appendChild(b);
+      });
+      log.appendChild(e);
+      return;
+    }
+    if (typeof renderCostBar === "function") setTimeout(renderCostBar);
+    msgs.forEach((m, i) => {
+      if (i === start && start > 0) {
+        const d = document.createElement("div");
+        d.className = "divider"; d.textContent = "Context starts here";
+        log.appendChild(d);
+      }
+      log.appendChild(bubble(m.role, m.content, i < start ? "out" : ""));
+    });
+    scrollEnd();
+  }
+  const scrollEnd = () => { const l = $("log"); l.scrollTop = l.scrollHeight; };
+  function setStatus(kind, text) {
+    $("dot").className = "dot " + kind;
+    $("statusText").textContent = text;
+  }
+  function setBusy(b) {
+    busy = b;
+    $("sendIcon").innerHTML = b
+      ? '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none"/>'
+      : '<path d="M5 12h14M13 6l6 6-6 6"/>';
+    $("sendBtn").setAttribute("aria-label", b ? "Stop" : "Send");
+  }
+
+  // ---- networking ----
+  function pick(j) {
+    if (!j || typeof j !== "object") return "";
+    const c = j.choices && j.choices[0];
+    return (c && ((c.delta && c.delta.content) || (c.message && c.message.content) || c.text))
+      || (j.message && j.message.content) || j.response || j.reply || j.output || j.content || j.text || "";
+  }
+  function headers() {
+    const h = { "Content-Type": "application/json" };
+    if (cfg.key) h["Authorization"] = "Bearer " + cfg.key;
+    if (cfg.token) h["X-Console-Token"] = cfg.token;
+    return h;
+  }
+  async function request(onText) {
+    const start = contextWindow().start;
+    const payload = msgs.slice(start).map(({ role, content }) => ({ role, content }));
+    if (cfg.system) payload.unshift({ role: "system", content: cfg.system });
+    ctrl = new AbortController();
+    const res = await fetch(cfg.endpoint, {
+      method: "POST", headers: headers(), signal: ctrl.signal,
+      body: JSON.stringify({ model: cfg.model, messages: payload, stream: !!cfg.stream, temperature: Number(cfg.temp), max_tokens: Number(cfg.reserve) || undefined }),
+    });
+    if (!res.ok) {
+      let detail = "";
+      try { detail = (await res.text()).slice(0, 500); } catch {}
+      try { const j = JSON.parse(detail); if (j && j.error) detail = typeof j.error === "string" ? j.error : (j.error.message || detail); } catch {}
+      const e = new Error(res.status === 429 || res.status === 401 ? detail : `HTTP ${res.status} ${res.statusText}${detail ? " — " + detail : ""}`);
+      e.status = res.status;
+      throw e;
+    }
+    const type = res.headers.get("content-type") || "";
+    if (cfg.stream && res.body && (type.includes("event-stream") || type.includes("ndjson") || type.includes("jsonl"))) {
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      let buf = "", text = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          let line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          if (!line || line.startsWith(":") || line.startsWith("event:")) continue;
+          if (line.startsWith("data:")) line = line.slice(5).trim();
+          if (line === "[DONE]") return text;
+          let obj = null;
+          try { obj = JSON.parse(line); } catch {}
+          if (obj && obj.error && !text) throw new Error(typeof obj.error === "string" ? obj.error : obj.error.message);
+          const piece = pick(obj); if (piece) { text += piece; onText(text); }
+        }
+      }
+      return text;
+    }
+    if (type.includes("json")) { const t = pick(await res.json()); onText(t); return t; }
+    const t = await res.text(); onText(t); return t;
+  }
+
+  async function send(retryText) {
+    if (busy) { ctrl && ctrl.abort(); return; }
+    const text = (retryText ?? $("input").value).trim();
+    if (!text) return;
+    if (retryText === undefined) {
+      $("input").value = ""; grow();
+      msgs.push({ role: "user", content: text });
+      store.set("vx.msgs", msgs);
+    }
+    render();
+    const el = bubble("assistant", "");
+    const body = el.querySelector(".body");
+    body.classList.add("cursor");
+    $("log").appendChild(el); scrollEnd();
+    setBusy(true); setStatus("busy", "Thinking");
+    let pending = false, latest = "";
+    const paint = (t) => {
+      latest = t;
+      if (pending) return; pending = true;
+      requestAnimationFrame(() => { pending = false; body.innerHTML = md(latest); scrollEnd(); });
+    };
+    const t0 = performance.now();
+    try {
+      const reply = await request(paint);
+      msgs.push({ role: "assistant", content: reply || "(empty reply)" });
+      store.set("vx.msgs", msgs);
+      setStatus("ok", `Online · ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+      setTimeout(() => { loadUsage(); loadConfig(); }, 300);
+      render();
+    } catch (err) {
+      const aborted = err.name === "AbortError";
+      if (aborted && latest) {
+        msgs.push({ role: "assistant", content: latest + "\n\n*(stopped)*" });
+        store.set("vx.msgs", msgs);
+        setStatus("ok", "Stopped");
+        render();
+      } else {
+        el.remove();
+        setStatus(aborted ? "" : "bad", aborted ? "Stopped" : err.status === 429 ? "Blocked by budget" : err.status === 401 ? "Locked" : "Unreachable");
+        if (!aborted) showError(err, text);
+      }
+    } finally {
+      setBusy(false); ctrl = null;
+    }
+  }
+  function showError(err, text) {
+    const e = document.createElement("div");
+    e.className = "msg err";
+    const msg = err.message === "Failed to fetch" || err.name === "TypeError"
+      ? "Couldn't reach VIREÁX. Check that Tailscale is on and the server is running, then retry."
+      : err.message;
+    e.innerHTML = `<div class="body"></div><div class="actions"></div>`;
+    e.querySelector(".body").textContent = msg;
+    const r = document.createElement("button");
+    r.className = "chip"; r.type = "button"; r.textContent = "Retry";
+    r.onclick = () => { e.remove(); send(text); };
+    e.querySelector(".actions").appendChild(r);
+    if (err.status === 429 || err.status === 401) {
+      const o = document.createElement("button");
+      o.className = "chip"; o.type = "button";
+      o.textContent = err.status === 401 ? "Open settings" : "Open spending";
+      o.onclick = () => openSettings(err.status === 401 ? "chat" : "spending");
+      e.querySelector(".actions").appendChild(o);
+    }
+    $("log").appendChild(e); scrollEnd();
+  }
+
+  // ---- composer ----
+  const input = $("input");
+  function grow() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, window.innerHeight * 0.4) + "px"; }
+  input.addEventListener("input", grow);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && window.matchMedia("(pointer: fine)").matches) {
+      e.preventDefault(); send();
+    }
+  });
+  $("composer").addEventListener("submit", (e) => { e.preventDefault(); send(); });
+
+  // ---- server settings (keys, budgets, prices) ----
+  let server = null;
+  async function api(path, opts = {}) {
+    const h = Object.assign({}, opts.headers || {});
+    if (cfg.token) h["X-Console-Token"] = cfg.token;
+    let body = opts.body;
+    if (body !== undefined && typeof body !== "string") { body = JSON.stringify(body); h["Content-Type"] = "application/json"; }
+    const r = await fetch(path, Object.assign({}, opts, { headers: h, body, cache: "no-store" }));
+    let j = null;
+    try { j = await r.json(); } catch {}
+    if (!r.ok) throw new Error((j && j.error) || `HTTP ${r.status}`);
+    return j;
+  }
+  async function loadConfig() {
+    try {
+      server = await api("/config");
+      if (Array.isArray(server.prices) && server.prices.length) prices = server.prices;
+      onServer();
+    } catch {}
+  }
+  function onServer() {
+    renderUsageStrip();
+    if (typeof renderCostBar === "function") renderCostBar();
+    if (!$("settings").hidden) {
+      $("tokenBanner").hidden = !!(server && server.authed);
+      updateProviderMeters();
+      renderSpending(false);
+    }
+    const dl = $("modelList");
+    dl.innerHTML = `<option value="vireax">VIREÁX</option>` + prices.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+  }
+  const money = (v) => v == null ? "–" : v >= 100 ? "$" + v.toFixed(0) : v >= 0.1 ? "$" + v.toFixed(2) : v > 0 ? "$" + v.toFixed(v < 0.01 ? 4 : 3) : "$0.00";
+  function spendOf(period, p) {
+    const s = server && server.spend;
+    return s ? (p ? s[period][p] || 0 : s[period].total) : 0;
+  }
+  function meterHTML(label, spent, limit, id) {
+    const pct = limit ? Math.min(100, (spent / limit) * 100) : 0;
+    const cls = !limit ? "" : pct >= 100 ? " full" : pct >= 80 ? " high" : "";
+    return `<div class="meter" id="${id}"><div class="mrow"><span>${label} <b>${money(spent)}</b></span><span>${limit != null ? "of " + money(limit) : "no limit"}</span></div>
+      <div class="bar${cls}"><i style="width:${pct}%"></i></div></div>`;
+  }
+  function provTag(row) {
+    if (!row.enabled) return `<span class="tag bad">Off</span>`;
+    if (!row.has_key) return `<span class="tag">No key</span>`;
+    return `<span class="tag ok">Key ${esc(row.key_hint)}</span>`;
+  }
+
+  // providers tab
+  function renderProviders() {
+    const wrap = $("provCards");
+    if (!server) { wrap.innerHTML = `<p class="test-out">Couldn't reach the console server.</p>`; return; }
+    wrap.innerHTML = PROVIDERS.map(([p, name]) => {
+      const row = server.providers[p];
+      return `<article class="pcard${row.enabled ? "" : " off"}" data-p="${p}">
+        <div class="pc-head">
+          <span class="sw" style="background:${color(p)}"></span>
+          <h3>${esc(name)}</h3>
+          <span data-tag>${provTag(row)}</span>
+          <label class="switch"><input type="checkbox" data-act="enabled" ${row.enabled ? "checked" : ""} aria-label="Use ${esc(name)}"><span></span></label>
+        </div>
+        <div data-meters>${meterHTML("Today", spendOf("today", p), row.daily_limit, "")}${meterHTML("Month", spendOf("month", p), row.monthly_limit, "")}</div>
+        <div class="field">
+          <label for="k-${p}">API key</label>
+          <input id="k-${p}" data-k="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${row.has_key ? "Paste to replace " + esc(row.key_hint) : "Paste key"}">
+        </div>
+        <div class="row2">
+          <div class="field"><label for="d-${p}">Daily limit</label><div class="dollar"><input id="d-${p}" data-k="daily_limit" type="number" inputmode="decimal" min="0" step="0.5" placeholder="none" value="${row.daily_limit ?? ""}"></div></div>
+          <div class="field"><label for="m-${p}">Monthly limit</label><div class="dollar"><input id="m-${p}" data-k="monthly_limit" type="number" inputmode="decimal" min="0" step="5" placeholder="none" value="${row.monthly_limit ?? ""}"></div></div>
+        </div>
+        <details><summary>Endpoint · ${esc(row.base === row.default_base ? "default" : "custom")}</summary>
+          <div class="field"><label for="b-${p}">Base URL</label><input id="b-${p}" data-k="base" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(row.base)}"></div>
+        </details>
+        <div class="test-out" data-out></div>
+        <div class="sheet-actions">
+          <button class="btn" type="button" data-act="test">Test key</button>
+          ${row.has_key ? `<button class="btn danger" type="button" data-act="remove">Remove key</button>` : ""}
+          <button class="btn primary" type="button" data-act="save">Save</button>
+        </div>
+        <div class="confirm-row" data-confirm hidden>
+          <span>Delete the ${esc(name)} key from the server?</span>
+          <button class="btn danger" type="button" data-act="remove-yes">Delete</button>
+          <button class="btn" type="button" data-act="remove-no">Keep</button>
+        </div>
+      </article>`;
+    }).join("");
+  }
+  function updateProviderMeters() {
+    if (!server) return;
+    document.querySelectorAll("#provCards .pcard").forEach((card) => {
+      const p = card.dataset.p, row = server.providers[p];
+      card.querySelector("[data-meters]").innerHTML =
+        meterHTML("Today", spendOf("today", p), row.daily_limit, "") + meterHTML("Month", spendOf("month", p), row.monthly_limit, "");
+      card.querySelector("[data-tag]").innerHTML = provTag(row);
+    });
+  }
+  function flash(text) {
+    $("savedNote").textContent = text;
+    clearTimeout(flash.t); flash.t = setTimeout(() => { $("savedNote").textContent = ""; }, 2500);
+  }
+  $("provCards").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-act]"); if (!btn || btn.type === "checkbox") return;
+    const card = btn.closest(".pcard"), p = card.dataset.p, out = card.querySelector("[data-out]");
+    const act = btn.dataset.act;
+    if (act === "remove") { card.querySelector("[data-confirm]").hidden = false; return; }
+    if (act === "remove-no") { card.querySelector("[data-confirm]").hidden = true; return; }
+    try {
+      if (act === "test") {
+        out.textContent = "Testing…";
+        const r = await api(`/providers/${p}/test`, { method: "POST" });
+        out.textContent = r.message;
+        return;
+      }
+      const patch = {};
+      if (act === "remove-yes") patch.key = "";
+      if (act === "save") {
+        card.querySelectorAll("input[data-k]").forEach((i) => {
+          if (i.dataset.k === "key") { if (i.value.trim()) patch.key = i.value.trim(); }
+          else patch[i.dataset.k] = i.value === "" ? null : i.value;
+        });
+      }
+      out.textContent = "Saving…";
+      server = Object.assign(await api("/config", { method: "POST", body: { providers: { [p]: patch } } }), {});
+      renderProviders(); onServer();
+      flash(act === "remove-yes" ? "Key deleted" : "Saved");
+      const fresh = document.querySelector(`.pcard[data-p="${p}"] [data-out]`);
+      if (fresh) fresh.textContent = act === "remove-yes" ? "Key deleted." : patch.key ? "Key saved. Tap Test key to check it." : "Saved.";
+    } catch (err) { out.textContent = err.message; }
+  });
+  $("provCards").addEventListener("change", async (e) => {
+    const t = e.target.closest('input[data-act="enabled"]'); if (!t) return;
+    const card = t.closest(".pcard"), p = card.dataset.p;
+    try {
+      server = await api("/config", { method: "POST", body: { providers: { [p]: { enabled: t.checked } } } });
+      card.classList.toggle("off", !t.checked); onServer();
+      flash(t.checked ? `${NAMES[p]} on` : `${NAMES[p]} off`);
+    } catch (err) { t.checked = !t.checked; card.querySelector("[data-out]").textContent = err.message; }
+  });
+
+  // spending tab
+  function setBar(id, spent, limit) {
+    const pct = limit ? Math.min(100, (spent / limit) * 100) : 0;
+    const el = $(id); el.className = "bar" + (!limit ? "" : pct >= 100 ? " full" : pct >= 80 ? " high" : "");
+    el.firstElementChild.style.width = pct + "%";
+  }
+  function renderSpending(fillInputs) {
+    if (!server) return;
+    const g = server.global;
+    $("spToday").textContent = money(spendOf("today"));
+    $("spMonth").textContent = money(spendOf("month"));
+    $("spMonthLbl").textContent = new Date().toLocaleDateString(undefined, { month: "long" });
+    $("spTodayOf").textContent = g.daily_limit != null ? `of ${money(g.daily_limit)} · ${money(Math.max(0, g.daily_limit - spendOf("today")))} left` : "no daily limit";
+    $("spMonthOf").textContent = g.monthly_limit != null ? `of ${money(g.monthly_limit)} · ${money(Math.max(0, g.monthly_limit - spendOf("month")))} left` : "no monthly limit";
+    setBar("spTodayBar", spendOf("today"), g.daily_limit);
+    setBar("spMonthBar", spendOf("month"), g.monthly_limit);
+    if (document.activeElement !== $("gPaused")) $("gPaused").checked = !!g.paused;
+    $("killBox").classList.toggle("on", !!g.paused);
+    if (fillInputs) {
+      $("gDaily").value = g.daily_limit ?? ""; $("gMonthly").value = g.monthly_limit ?? "";
+      $("gRequest").value = g.request_limit ?? ""; $("gMaxOut").value = g.max_output ?? "";
+    }
+    $("spList").innerHTML = PROVIDERS.map(([p, name]) => {
+      const row = server.providers[p], t = spendOf("today", p), m = spendOf("month", p);
+      const hit = (row.daily_limit != null && t >= row.daily_limit) ? "Daily limit reached" : (row.monthly_limit != null && m >= row.monthly_limit) ? "Monthly limit reached" : !row.enabled ? "Switched off" : "";
+      return `<li><span class="sw" style="background:${color(p)}"></span><span>${esc(name)}</span>
+        <span class="v">${money(t)}<small>${row.daily_limit != null ? "of " + money(row.daily_limit) : "today"}</small></span>
+        <span class="v">${money(m)}<small>${row.monthly_limit != null ? "of " + money(row.monthly_limit) : "month"}</small></span>
+        ${hit ? `<span class="flag">${hit}</span>` : ""}</li>`;
+    }).join("");
+    $("spLive").textContent = `Live · refreshes every 5 seconds · last ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+  }
+  $("gPaused").addEventListener("change", async (e) => {
+    try {
+      server = await api("/config", { method: "POST", body: { global: { paused: e.target.checked } } });
+      onServer(); flash(e.target.checked ? "All spending stopped" : "Spending resumed");
+    } catch (err) { e.target.checked = !e.target.checked; $("gOut").textContent = err.message; }
+  });
+  $("gSave").onclick = async () => {
+    const v = (id) => $(id).value === "" ? null : $(id).value;
+    try {
+      server = await api("/config", { method: "POST", body: { global: {
+        daily_limit: v("gDaily"), monthly_limit: v("gMonthly"), request_limit: v("gRequest"),
+        max_output: $("gMaxOut").value || 4096 } } });
+      $("gOut").textContent = ""; onServer(); renderSpending(true); flash("Limits saved");
+    } catch (err) { $("gOut").textContent = err.message; }
+  };
+
+  // ---- settings page ----
+  const fields = { endpoint: "sEndpoint", model: "sModel", limit: "sLimit", reserve: "sReserve", temp: "sTemp", key: "sKey", system: "sSystem", token: "sToken" };
+  let liveTimer = null;
+  function showTab(name) {
+    document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+    ["chat", "providers", "spending"].forEach((t) => { $("tab-" + t).hidden = t !== name; });
+    if (name === "providers") renderProviders();
+    if (name === "spending") renderSpending(true);
+    try { sessionStorage.setItem("vx.tab", name); } catch {}
+  }
+  function openSettings(tab) {
+    for (const [k, id] of Object.entries(fields)) $(id).value = cfg[k] ?? "";
+    $("sStream").checked = !!cfg.stream;
+    $("testOut").textContent = "";
+    $("tokenBanner").hidden = !!(server && server.authed);
+    $("settings").hidden = false;
+    let last = "chat"; try { last = sessionStorage.getItem("vx.tab") || "chat"; } catch {}
+    showTab(tab || last);
+    loadConfig();
+    clearInterval(liveTimer);
+    liveTimer = setInterval(() => { if (document.visibilityState === "visible") loadConfig(); }, 5000);
+  }
+  function closeSettings() { $("settings").hidden = true; clearInterval(liveTimer); render(); renderCostBar(); }
+  function closeSheet() { $("scrim").hidden = true; $("usageSheet").hidden = true; if (!$("costSheet").hidden) closeCost(); }
+  function readSheet() {
+    const n = Object.assign({}, cfg);
+    for (const [k, id] of Object.entries(fields)) n[k] = $(id).value;
+    n.limit = Math.max(1000, parseInt(n.limit, 10) || DEFAULTS.limit);
+    n.reserve = Math.max(16, parseInt(n.reserve, 10) || DEFAULTS.reserve);
+    n.temp = isNaN(parseFloat(n.temp)) ? DEFAULTS.temp : parseFloat(n.temp);
+    n.endpoint = n.endpoint.trim() || DEFAULTS.endpoint;
+    n.model = n.model.trim() || DEFAULTS.model;
+    n.token = n.token.trim();
+    n.stream = $("sStream").checked;
+    return n;
+  }
+  document.querySelectorAll(".tabs [data-tab]").forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
+  $("setBtn").onclick = () => openSettings();
+  $("setBack").onclick = closeSettings;
+  $("scrim").onclick = closeSheet;
+  $("saveBtn").onclick = async () => {
+    cfg = readSheet(); store.set("vx.cfg", cfg);
+    await loadConfig();
+    $("tokenBanner").hidden = !!(server && server.authed);
+    $("testOut").textContent = server && !server.authed && cfg.token ? "Saved, but the server didn't accept that token." : "";
+    flash("Saved");
+  };
+  $("clearBtn").onclick = () => { msgs = []; store.set("vx.msgs", msgs); flash("Conversation cleared"); };
+  $("newBtn").onclick = () => {
+    if (!msgs.length || busy) return;
+    const b = $("newBtn");
+    if (b.dataset.armed) { msgs = []; store.set("vx.msgs", msgs); render(); delete b.dataset.armed; b.style.borderColor = ""; return; }
+    b.dataset.armed = "1"; b.style.borderColor = "var(--warn)";
+    setStatus($("dot").className.replace("dot", "").trim(), "Tap + again to start a new chat");
+    setTimeout(() => { delete b.dataset.armed; b.style.borderColor = ""; }, 2500);
+  };
+  $("testBtn").onclick = async () => {
+    const t = readSheet(), out = $("testOut");
+    out.textContent = "Testing…";
+    const t0 = performance.now();
+    try {
+      const h = { "Content-Type": "application/json" };
+      if (t.key) h.Authorization = "Bearer " + t.key;
+      if (t.token) h["X-Console-Token"] = t.token;
+      const res = await fetch(t.endpoint, { method: "POST", headers: h,
+        body: JSON.stringify({ model: t.model, messages: [{ role: "user", content: "ping" }], stream: false, max_tokens: 8 }) });
+      const ms = Math.round(performance.now() - t0);
+      let msg = "";
+      try { const j = await res.json(); msg = j.error ? (typeof j.error === "string" ? j.error : j.error.message) : ""; } catch {}
+      out.textContent = res.ok ? `OK · ${t.model} answered in ${ms} ms` : `HTTP ${res.status}${msg ? " · " + msg : ""}`;
+    } catch (e) {
+      out.textContent = "No response: " + (e.message || e);
+    }
+  };
+
+  // ---- token usage across providers ----
+  const PROVIDERS = [
+    ["anthropic", "Anthropic"], ["openai", "OpenAI"], ["google", "Google Gemini"],
+    ["mistral", "Mistral"], ["xai", "xAI"], ["deepseek", "DeepSeek"],
+  ];
+  const NAMES = Object.fromEntries(PROVIDERS);
+  const usageUrl = () => cfg.usageUrl || "/usage";
+  let usage = null;
+  const fmt = (n) => n >= 1e9 ? (n / 1e9).toFixed(2) + "B" : n >= 1e6 ? (n / 1e6).toFixed(2) + "M"
+    : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : Math.round(n).toLocaleString();
+  const ago = (t) => {
+    if (!t) return "never";
+    const s = Math.max(0, Date.now() / 1000 - t);
+    return s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : Math.floor(s / 86400) + " d ago";
+  };
+  function provRows() {
+    const p = (usage && usage.providers) || {};
+    const keys = PROVIDERS.map(([k]) => k);
+    Object.keys(p).forEach((k) => { if (!keys.includes(k) && (p[k].input + p[k].output) > 0) keys.push(k); });
+    return keys.map((k) => {
+      const r = p[k] || { input: 0, output: 0, cached: 0, requests: 0, estimated: 0 };
+      return { key: k, name: NAMES[k] || (k === "other" ? "Other / unknown" : k), tot: r.input + r.output, ...r };
+    });
+  }
+  const color = (k) => `var(--p-${NAMES[k] ? k : "other"})`;
+  function renderUsageStrip() {
+    if (!usage) return;
+    const rows = provRows(), total = usage.total.tokens;
+    $("usageTotal").textContent = fmt(total);
+    if (server && server.global && server.global.paused) {
+      $("usageNote").innerHTML = `<span class="paused">Spending stopped</span> ›`;
+    } else if (server && server.spend) {
+      $("usageNote").textContent = `${money(server.spend.today.total)} today ›`;
+    } else {
+      const active = rows.filter((r) => r.tot > 0).length;
+      $("usageNote").textContent = `${active}/${PROVIDERS.length} active ›`;
+    }
+    $("usageStack").innerHTML = total
+      ? rows.filter((r) => r.tot).map((r) => `<i style="width:${(r.tot / total) * 100}%;background:${color(r.key)}"></i>`).join("")
+      : "";
+  }
+  function renderUsageSheet() {
+    if (!usage) return;
+    const t = usage.total, rows = provRows(), max = Math.max(1, ...rows.map((r) => r.tot));
+    $("uBig").textContent = t.tokens.toLocaleString();
+    $("uSub").textContent = `${fmt(t.input)} in · ${fmt(t.output)} out · ${t.requests.toLocaleString()} requests${t.cost != null ? " · " + money(t.cost) : ""}`;
+    $("provList").innerHTML = rows.map((r) => `
+      <li class="prov${r.tot ? "" : " zero"}">
+        <span class="sw" style="background:${color(r.key)}"></span>
+        <span class="name">${esc(r.name)}</span>
+        <span class="tot">${fmt(r.tot)}</span>
+        <span class="pbar"><i style="width:${(r.tot / max) * 100}%;background:${color(r.key)}"></i></span>
+        <span class="meta">
+          <span>in ${fmt(r.input)}</span><span>out ${fmt(r.output)}</span>
+          ${r.cached ? `<span>cached ${fmt(r.cached)}</span>` : ""}
+          <span>${r.requests} req</span>
+          ${r.cost ? `<span>${money(r.cost)}</span>` : ""}
+          ${r.estimated ? `<span class="est">~${fmt(r.estimated)} estimated</span>` : ""}
+          ${r.last_at ? `<span>${ago(r.last_at)}${r.last_model ? " · " + esc(String(r.last_model)) : ""}</span>` : ""}
+        </span>
+      </li>`).join("");
+    const since = new Date(usage.since * 1000);
+    $("uFoot").textContent = `Counting since ${since.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}`
+      + (t.estimated ? " · amber figures are estimates where a provider reported no usage" : "");
+  }
+  async function loadUsage() {
+    try {
+      const r = await fetch(usageUrl(), { cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      usage = await r.json();
+      renderUsageStrip();
+      if (!$("usageSheet").hidden) renderUsageSheet();
+    } catch (e) {
+      $("usageTotal").textContent = "–";
+      $("usageNote").textContent = "counter offline";
+      if (!$("usageSheet").hidden) $("uSub").textContent = "Couldn't load usage: " + e.message;
+    }
+  }
+  function openUsage() {
+    $("uConfirm").hidden = true;
+    $("scrim").hidden = false; $("usageSheet").hidden = false;
+    renderUsageSheet(); loadUsage();
+  }
+  $("usageBtn").onclick = openUsage;
+  $("uRefresh").onclick = loadUsage;
+  $("uReset").onclick = () => { $("uConfirm").hidden = false; };
+  $("uResetNo").onclick = () => { $("uConfirm").hidden = true; };
+  $("uResetYes").onclick = async () => {
+    $("uConfirm").hidden = true;
+    try {
+      usage = await api("/usage/reset", { method: "POST" });
+      await loadConfig(); renderUsageStrip(); renderUsageSheet();
+    } catch (e) { $("uFoot").textContent = "Reset failed: " + e.message; }
+  };
+  setInterval(() => { if (document.visibilityState === "visible" && $("settings").hidden) { loadUsage(); loadConfig(); } }, 30000);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadUsage(); loadConfig(); } });
+
+
+  // ---- request cost calculator ----
+  const DEFAULT_PRICES = [
+    { id: "claude-opus-5-5",   p: "anthropic", name: "Claude Opus 5.5",   in: 4,     out: 20 },
+    { id: "claude-sonnet-5-5", p: "anthropic", name: "Claude Sonnet 5.5", in: 2,     out: 10 },
+    { id: "claude-haiku-5-5",  p: "anthropic", name: "Claude Haiku 5.5",  in: 0.10,  out: 0.50, over: { at: 100000, in: 0.50, out: 2.50 } },
+    { id: "claude-fable-5-1",  p: "anthropic", name: "Claude Fable 5.1",  in: 10,    out: 50 },
+    { id: "gpt-6-astra",       p: "openai",    name: "GPT-6 Astra",       in: 10,    out: 50 },
+    { id: "gpt-6.1-sol",       p: "openai",    name: "GPT-6.1 Sol",       in: 2,     out: 10 },
+    { id: "gpt-6-luna",        p: "openai",    name: "GPT-6 Luna",        in: 0.10,  out: 0.50 },
+    { id: "gemini-3.1-pro",    p: "google",    name: "Gemini 3.1 Pro",    in: 2,     out: 12 },
+    { id: "gemini-3.7-flash",  p: "google",    name: "Gemini 3.7 Flash",  in: 0.75,  out: 3.75 },
+    { id: "mistral-medium-3.5",p: "mistral",   name: "Mistral Medium 3.5",in: 1.50,  out: 7.50 },
+    { id: "mistral-large-3",   p: "mistral",   name: "Mistral Large 3",   in: 0.50,  out: 1.50 },
+    { id: "grok-4.7",          p: "xai",       name: "Grok 4.7",          in: 2,     out: 6,    over: { at: 200000, in: 4, out: 12 } },
+    { id: "deepseek-v4-pro",   p: "deepseek",  name: "DeepSeek V4 Pro",   in: 1.32,  out: 3.96 },
+    { id: "deepseek-v4-flash", p: "deepseek",  name: "DeepSeek V4 Flash", in: 0.091, out: 0.182 },
+  ];
+  let prices = JSON.parse(JSON.stringify(DEFAULT_PRICES));
+  let priceAs = store.get("vx.priceAs", "claude-opus-5-5");
+  let editing = false;
+  const priceOf = (id) => prices.find((m) => m.id === id) || prices[0];
+  const chatPriced = () => prices.find((m) => m.id === cfg.model);
+  const effective = () => chatPriced() || priceOf(priceAs);
+  function headroom(p, reqCost) {
+    // Lowest remaining allowance for this provider; null when nothing limits it.
+    if (!server) return { left: null };
+    const g = server.global, row = server.providers[p] || {};
+    if (g.paused) return { left: 0, why: "Spending is stopped" };
+    if (row.enabled === false) return { left: 0, why: `${NAMES[p]} is switched off` };
+    const caps = [];
+    if (g.request_limit != null) caps.push([g.request_limit, "per-request cap"]);
+    if (g.daily_limit != null) caps.push([g.daily_limit - spendOf("today"), "daily budget"]);
+    if (g.monthly_limit != null) caps.push([g.monthly_limit - spendOf("month"), "monthly budget"]);
+    if (row.daily_limit != null) caps.push([row.daily_limit - spendOf("today", p), `${NAMES[p]} daily budget`]);
+    if (row.monthly_limit != null) caps.push([row.monthly_limit - spendOf("month", p), `${NAMES[p]} monthly budget`]);
+    if (!caps.length) return { left: null };
+    caps.sort((a, b) => a[0] - b[0]);
+    return { left: Math.max(0, caps[0][0]), why: caps[0][1] };
+  }
+  function rate(m, inTok) { return m.over && inTok > m.over.at ? m.over : m; }
+  function costRange(m, inTok, outMax) {
+    const r = rate(m, inTok);
+    const low = (inTok * r.in) / 1e6;
+    return [low, low + (outMax * r.out) / 1e6];
+  }
+  const usd = (v) => v === 0 ? "$0" : v < 0.000001 ? "<$0.000001" : v < 0.01 ? "$" + v.toPrecision(2).replace(/e.*$/, "") : v < 1 ? "$" + v.toFixed(3) : "$" + v.toFixed(2);
+  const fmtP = (v) => "$" + (v < 0.1 ? String(+v.toFixed(3)) : v.toFixed(2).replace(/\.00$/, ""));
+
+  function preview() {
+    const text = input.value.trim();
+    const list = text ? msgs.concat([{ role: "user", content: text }]) : msgs;
+    const { start } = contextWindow(list);
+    const sys = cfg.system ? est(cfg.system) : 0;
+    const hist = list.slice(start, text ? -1 : undefined).reduce((a, m) => a + est(m.content), 0);
+    const mine = text ? est(text) : 0;
+    return { sys, hist, mine, dropped: start, inTok: sys + hist + mine, outMax: Number(cfg.reserve) || 0, text };
+  }
+  function renderCostBar() {
+    const bar = $("costBar");
+    const show = document.activeElement === input || input.value.trim() || !$("costSheet").hidden;
+    bar.hidden = !show;
+    if (!show) return;
+    const pv = preview(), m = effective();
+    const [lo, hi] = costRange(m, pv.inTok, pv.outMax);
+    const room = headroom(m.p, hi);
+    const over = room.left != null && hi > room.left;
+    $("costTok").innerHTML = over
+      ? `<b style="color:var(--bad)">${esc(room.left === 0 ? room.why : "Over " + room.why)}</b>`
+      : `≈ <b>${pv.inTok.toLocaleString()}</b> in · ≤${pv.outMax.toLocaleString()} out`;
+    $("costUsd").className = "usd" + (over ? " over" : "");
+    $("costUsd").innerHTML = `${usd(lo)}–${usd(hi)}<small>${esc(m.name.replace(/^Claude /, ""))} ›</small>`;
+    if (!$("costSheet").hidden) renderCostSheet(pv);
+  }
+  function renderCostSheet(pv = preview()) {
+    $("cBreak").innerHTML = [
+      ["System prompt", pv.sys], ["Conversation in context", pv.hist], ["Your message", pv.mine],
+    ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v.toLocaleString()}</dd></div>`).join("")
+      + `<div class="sum"><dt>Request (input)</dt><dd>≈ ${pv.inTok.toLocaleString()} tok</dd></div>`
+      + `<div><dt>Reply, up to</dt><dd>${pv.outMax.toLocaleString()} tok</dd></div>`;
+    const em = effective(), [, ehi] = costRange(em, pv.inTok, pv.outMax), room = headroom(em.p, ehi);
+    const note = (pv.text ? "" : "Message box is empty, so this is the cost of the context alone. ")
+      + (pv.dropped ? `${pv.dropped} older message${pv.dropped === 1 ? "" : "s"} won't be sent (outside the context limit). ` : "")
+      + (chatPriced() ? `Chat model is ${em.name}, so that price applies. ` : "Chatting with VIREÁX: tap a model below to estimate as. ")
+      + (room.left != null ? `Headroom: ${money(room.left)} before the ${room.why}${ehi > room.left ? " — this request would be refused." : "."}` : "");
+    $("cNote").textContent = note; $("cNote").hidden = !note;
+    const groups = [...new Set(prices.map((m) => m.p))];
+    $("cModels").innerHTML = groups.map((g) => {
+      const head = `<li class="group-h"><i style="background:${color(g)}"></i>${esc(NAMES[g] || g)}</li>`;
+      return head + prices.filter((m) => m.p === g).map((m) => {
+        const [lo, hi] = costRange(m, pv.inTok, pv.outMax);
+        const r = rate(m, pv.inTok);
+        const sel = m.id === effective().id;
+        return `<li class="model${sel ? " sel" : ""}" data-id="${esc(m.id)}">
+          <span class="sw"></span>
+          <span class="nm">${esc(m.name)}</span>
+          <span class="range">${usd(lo)}<small>to ${usd(hi)}</small></span>
+          <span class="price">${fmtP(r.in)} in · ${fmtP(r.out)} out${r !== m ? " (long prompt rate)" : ""}</span>
+          ${editing ? `<span class="edit">
+            <label>In $/M<input type="number" step="0.001" min="0" inputmode="decimal" id="pi-${esc(m.id)}" data-k="in" value="${m.in}"></label>
+            <label>Out $/M<input type="number" step="0.001" min="0" inputmode="decimal" id="po-${esc(m.id)}" data-k="out" value="${m.out}"></label>
+          </span>` : ""}
+        </li>`;
+      }).join("");
+    }).join("");
+  }
+  $("cModels").addEventListener("click", (e) => {
+    if (e.target.closest("input")) return;
+    const li = e.target.closest(".model");
+    if (!li) return;
+    priceAs = li.dataset.id; store.set("vx.priceAs", priceAs);
+    renderCostBar(); renderCostSheet();
+  });
+  $("cModels").addEventListener("change", (e) => {
+    const inp = e.target.closest("input[data-k]"); if (!inp) return;
+    const m = priceOf(inp.closest(".model").dataset.id);
+    const v = parseFloat(inp.value);
+    if (!isNaN(v) && v >= 0) {
+      m[inp.dataset.k] = v; if (m.over) delete m.over;
+      api("/config", { method: "POST", body: { prices } }).then((d) => { server = d; }).catch((err) => { $("cNote").hidden = false; $("cNote").textContent = "Price not saved on the server: " + err.message; });
+    }
+    renderCostBar();
+  });
+  function openCost() {
+    $("scrim").hidden = false; $("costSheet").hidden = false;
+    renderCostSheet();
+  }
+  function closeCost() { $("costSheet").hidden = true; $("scrim").hidden = true; editing = false; $("cEdit").textContent = "Edit prices"; $("cDefaults").hidden = true; renderCostBar(); }
+  $("costBar").addEventListener("pointerdown", (e) => e.preventDefault());   // keep the keyboard steady
+  $("costBar").onclick = () => { input.blur(); openCost(); };
+  $("cDone").onclick = closeCost;
+  $("cEdit").onclick = () => {
+    editing = !editing;
+    $("cEdit").textContent = editing ? "Stop editing" : "Edit prices";
+    $("cDefaults").hidden = !editing;
+    renderCostSheet();
+  };
+  $("cDefaults").onclick = async () => {
+    prices = JSON.parse(JSON.stringify(DEFAULT_PRICES));
+    try { server = await api("/config", { method: "POST", body: { prices: "defaults" } }); prices = server.prices; } catch {}
+    renderCostSheet(); renderCostBar();
+  };
+  let blurTimer = null;
+  input.addEventListener("focus", () => { clearTimeout(blurTimer); renderCostBar(); });
+  input.addEventListener("blur", () => { blurTimer = setTimeout(renderCostBar, 200); });
+  input.addEventListener("input", renderCostBar);
+  window.addEventListener("resize", () => { grow(); });
+  render();
+  loadUsage();
+  loadConfig();
+  renderCostBar();
+  if (!cfg.token) setStatus("", "Add console token in Settings");
+})();
+</script>
+</body>
+</html>

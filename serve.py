@@ -1,0 +1,826 @@
+#!/usr/bin/env python3
+"""VIREÁX Console server.
+
+Serves the phone chat app and acts as a small AI gateway:
+  * chats with model "vireax" (or any model no provider claims) go to VIREÁX
+  * chats with a provider's model go straight to that provider, using the
+    API key stored here (Anthropic, OpenAI, Google Gemini, Mistral, xAI, DeepSeek)
+  * every response is metered into a token + cost ledger
+  * budgets (per provider and overall, daily and monthly) and a per-request
+    cap are enforced before a request is sent; a stop switch pauses everything
+
+Standard library only. Run it on the machine that hosts VIREÁX:
+
+  VIREAX_URL=http://127.0.0.1:8000 python3 serve.py
+
+Environment
+  VIREAX_URL     VIREÁX base URL                       (default http://127.0.0.1:8000)
+  VIREAX_KEY     bearer token added to VIREÁX requests (optional)
+  BIND / PORT    listen address and port               (default 0.0.0.0 / 8080)
+  DATA_DIR       where console.json and usage.json live (default: this folder)
+  ADMIN_TOKEN    console token; if unset one is generated on first start,
+                 saved in console.json and printed below
+
+Every chat, settings change and reset needs the console token
+(header "X-Console-Token: <token>", or "Authorization: Bearer <token>" on the
+/usage and /budget endpoints). Enter it once in the app under Settings.
+
+Endpoints
+  GET  /config                     settings, masked keys, prices, live spend
+  POST /config                     change settings / keys / budgets / prices
+  POST /providers/<name>/test      check a provider key (lists models, no tokens spent)
+  GET  /usage                      token + cost ledger
+  POST /usage/ingest               record calls VIREÁX/GIR made elsewhere
+  POST /usage/reset                zero the ledger
+  GET  /budget/check?provider=x&cost=0.02   ask before spending (for GIR)
+  /api/*                           chat gateway (OpenAI-style request body)
+"""
+import datetime as dt
+import json
+import os
+import re
+import secrets
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+UPSTREAM = os.environ.get("VIREAX_URL", "http://127.0.0.1:8000").rstrip("/")
+UPSTREAM_KEY = os.environ.get("VIREAX_KEY", "")
+BIND = os.environ.get("BIND", "0.0.0.0")
+PORT = int(os.environ.get("PORT", "8080"))
+DATA = Path(os.environ.get("DATA_DIR", HERE))
+CONFIG_FILE = DATA / "console.json"
+USAGE_FILE = Path(os.environ.get("USAGE_FILE", DATA / "usage.json"))
+
+PROVIDERS = ["anthropic", "openai", "google", "mistral", "xai", "deepseek"]
+NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google Gemini",
+         "mistral": "Mistral", "xai": "xAI", "deepseek": "DeepSeek"}
+PROVIDER_API = {   # default endpoints; each can be overridden in settings
+    "anthropic": "https://api.anthropic.com/v1",
+    "openai": "https://api.openai.com/v1",
+    "google": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "mistral": "https://api.mistral.ai/v1",
+    "xai": "https://api.x.ai/v1",
+    "deepseek": "https://api.deepseek.com/v1",
+}
+USAGE_IN_STREAM = {"openai", "google", "xai", "deepseek"}   # accept stream_options.include_usage
+
+DEFAULT_PRICES = [  # USD per million tokens, checked 15 Oct 2026
+    {"id": "claude-opus-5-5", "p": "anthropic", "name": "Claude Opus 5.5", "in": 4, "out": 20},
+    {"id": "claude-sonnet-5-5", "p": "anthropic", "name": "Claude Sonnet 5.5", "in": 2, "out": 10},
+    {"id": "claude-haiku-5-5", "p": "anthropic", "name": "Claude Haiku 5.5", "in": 0.10, "out": 0.50,
+     "over": {"at": 100000, "in": 0.50, "out": 2.50}},
+    {"id": "claude-fable-5-1", "p": "anthropic", "name": "Claude Fable 5.1", "in": 10, "out": 50},
+    {"id": "gpt-6-astra", "p": "openai", "name": "GPT-6 Astra", "in": 10, "out": 50},
+    {"id": "gpt-6.1-sol", "p": "openai", "name": "GPT-6.1 Sol", "in": 2, "out": 10},
+    {"id": "gpt-6-luna", "p": "openai", "name": "GPT-6 Luna", "in": 0.10, "out": 0.50},
+    {"id": "gemini-3.1-pro", "p": "google", "name": "Gemini 3.1 Pro", "in": 2, "out": 12},
+    {"id": "gemini-3.7-flash", "p": "google", "name": "Gemini 3.7 Flash", "in": 0.75, "out": 3.75},
+    {"id": "mistral-medium-3.5", "p": "mistral", "name": "Mistral Medium 3.5", "in": 1.50, "out": 7.50},
+    {"id": "mistral-large-3", "p": "mistral", "name": "Mistral Large 3", "in": 0.50, "out": 1.50},
+    {"id": "grok-4.7", "p": "xai", "name": "Grok 4.7", "in": 2, "out": 6,
+     "over": {"at": 200000, "in": 4, "out": 12}},
+    {"id": "deepseek-v4-pro", "p": "deepseek", "name": "DeepSeek V4 Pro", "in": 1.32, "out": 3.96},
+    {"id": "deepseek-v4-flash", "p": "deepseek", "name": "DeepSeek V4 Flash", "in": 0.091, "out": 0.182},
+]
+
+MODEL_RULES = [
+    ("anthropic", r"claude|anthropic"),
+    ("openai", r"gpt|chatgpt|^o\d|openai|davinci|text-embedding"),
+    ("google", r"gemini|gemma|palm|bison|google"),
+    ("mistral", r"mistral|mixtral|codestral|magistral|ministral|pixtral|devstral"),
+    ("xai", r"grok|xai"),
+    ("deepseek", r"deepseek"),
+]
+ALIASES = {"claude": "anthropic", "gemini": "google", "vertex": "google", "x.ai": "xai",
+           "grok": "xai", "gpt": "openai", "azure-openai": "openai"}
+
+
+def provider_for(hint, model):
+    for value in (hint, model):
+        if not value:
+            continue
+        v = str(value).lower().strip()
+        if v in PROVIDERS:
+            return v
+        if v in ALIASES:
+            return ALIASES[v]
+        for name, pat in MODEL_RULES:
+            if re.search(pat, v):
+                return name
+    return "other"
+
+
+def write_private(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(obj, f, indent=1)
+    os.replace(tmp, path)
+
+
+def today():
+    return dt.date.today().isoformat()
+
+
+# ---------------------------------------------------------------- settings
+class Config:
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.RLock()
+        try:
+            self.data = json.loads(path.read_text())
+        except Exception:
+            self.data = {}
+        d = self.data
+        d.setdefault("global", {})
+        g = d["global"]
+        for k, v in {"paused": False, "daily_limit": None, "monthly_limit": None,
+                     "request_limit": None, "max_output": 4096}.items():
+            g.setdefault(k, v)
+        d.setdefault("providers", {})
+        for p in PROVIDERS:
+            row = d["providers"].setdefault(p, {})
+            for k, v in {"enabled": True, "key": "", "base": PROVIDER_API[p],
+                         "daily_limit": None, "monthly_limit": None}.items():
+                row.setdefault(k, v)
+        d.setdefault("prices", json.loads(json.dumps(DEFAULT_PRICES)))
+        if not d.get("admin_token"):
+            d["admin_token"] = secrets.token_urlsafe(18)
+        self.save()
+
+    @property
+    def token(self):
+        return os.environ.get("ADMIN_TOKEN") or os.environ.get("USAGE_TOKEN") or self.data["admin_token"]
+
+    def save(self):
+        with self.lock:
+            write_private(self.path, self.data)
+
+    def provider(self, p):
+        return self.data["providers"].get(p)
+
+    def public(self):
+        with self.lock:
+            d = json.loads(json.dumps(self.data))
+        d.pop("admin_token", None)
+        for p, row in d["providers"].items():
+            key = row.pop("key", "")
+            row["has_key"] = bool(key)
+            row["key_hint"] = ("…" + key[-4:]) if len(key) >= 8 else ("set" if key else "")
+            row["default_base"] = PROVIDER_API.get(p)
+            row["name"] = NAMES.get(p, p)
+        return d
+
+    def update(self, patch):
+        def limit(v):
+            if v in (None, ""):
+                return None
+            v = float(v)
+            if v < 0:
+                raise ValueError("limits can't be negative")
+            return v
+
+        with self.lock:
+            g = self.data["global"]
+            for k, v in (patch.get("global") or {}).items():
+                if k == "paused":
+                    g[k] = bool(v)
+                elif k in ("daily_limit", "monthly_limit", "request_limit"):
+                    g[k] = limit(v)
+                elif k == "max_output":
+                    g[k] = max(1, int(v))
+            for p, changes in (patch.get("providers") or {}).items():
+                if p not in self.data["providers"]:
+                    raise ValueError(f"unknown provider {p}")
+                row = self.data["providers"][p]
+                for k, v in changes.items():
+                    if k == "key":
+                        row["key"] = str(v or "").strip()
+                    elif k == "enabled":
+                        row["enabled"] = bool(v)
+                    elif k == "base":
+                        v = str(v or "").strip().rstrip("/")
+                        if v and not re.match(r"^https?://", v):
+                            raise ValueError("endpoint must start with http:// or https://")
+                        row["base"] = v or PROVIDER_API[p]
+                    elif k in ("daily_limit", "monthly_limit"):
+                        row[k] = limit(v)
+            if "prices" in patch:
+                prices = patch["prices"]
+                if prices == "defaults":
+                    prices = json.loads(json.dumps(DEFAULT_PRICES))
+                clean = []
+                for m in prices:
+                    item = {"id": str(m["id"]).strip(), "p": provider_for(m.get("p"), m["id"]),
+                            "name": str(m.get("name") or m["id"]), "in": float(m["in"]), "out": float(m["out"])}
+                    if isinstance(m.get("over"), dict):
+                        item["over"] = {k: float(m["over"][k]) for k in ("at", "in", "out")}
+                    clean.append(item)
+                self.data["prices"] = clean
+            self.save()
+
+    def price_for(self, provider, model):
+        prices = self.data["prices"]
+        m = (model or "").lower()
+        exact = [x for x in prices if x["id"].lower() == m]
+        if exact:
+            return exact[0]
+        pref = sorted((x for x in prices if m.startswith(x["id"].lower()) or x["id"].lower().startswith(m) and m),
+                      key=lambda x: -len(x["id"]))
+        if pref:
+            return pref[0]
+        same = [x for x in prices if x["p"] == provider]
+        return max(same, key=lambda x: x["out"]) if same else None   # unknown model: assume the dearest
+
+    def cost(self, provider, model, inp, out):
+        price = self.price_for(provider, model)
+        if not price:
+            return 0.0
+        rate = price["over"] if price.get("over") and inp > price["over"]["at"] else price
+        return inp * rate["in"] / 1e6 + out * rate["out"] / 1e6
+
+
+CONFIG = Config(CONFIG_FILE)
+
+
+# ---------------------------------------------------------------- ledger
+class Ledger:
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+        self.data = self._load()
+
+    @staticmethod
+    def _row():
+        return {"input": 0, "output": 0, "cached": 0, "requests": 0, "estimated": 0,
+                "cost": 0.0, "last_model": None, "last_at": None}
+
+    def _blank(self):
+        return {"since": time.time(), "updated": None, "days": {},
+                "providers": {p: self._row() for p in PROVIDERS}}
+
+    def _load(self):
+        try:
+            d = json.loads(self.path.read_text())
+            d.setdefault("days", {})
+            for p in PROVIDERS:
+                d["providers"].setdefault(p, self._row())
+            for r in d["providers"].values():
+                r.setdefault("cost", 0.0)
+            return d
+        except Exception:
+            return self._blank()
+
+    def _save(self):
+        write_private(self.path, self.data)
+
+    def add(self, provider, model, inp, out, cached=0, estimated=False):
+        inp, out = int(inp or 0), int(out or 0)
+        cost = CONFIG.cost(provider, model, inp, out)
+        with self.lock:
+            row = self.data["providers"].setdefault(provider, self._row())
+            row["input"] += inp
+            row["output"] += out
+            row["cached"] += int(cached or 0)
+            row["requests"] += 1
+            row["cost"] += cost
+            if estimated:
+                row["estimated"] += inp + out
+            row["last_model"] = model
+            row["last_at"] = time.time()
+            day = self.data["days"].setdefault(today(), {})
+            d = day.setdefault(provider, {"input": 0, "output": 0, "cost": 0.0, "requests": 0})
+            d["input"] += inp
+            d["output"] += out
+            d["cost"] += cost
+            d["requests"] += 1
+            self.data["updated"] = row["last_at"]
+            self._save()
+        return cost
+
+    def reset(self):
+        with self.lock:
+            self.data = self._blank()
+            self._save()
+
+    def spend(self):
+        """Cost so far today and this month, per provider and in total."""
+        t = today()
+        month = t[:7]
+        with self.lock:
+            days = json.loads(json.dumps(self.data["days"]))
+        out = {"today": {"total": 0.0}, "month": {"total": 0.0}, "date": t}
+        for day, provs in days.items():
+            for p, r in provs.items():
+                if day == t:
+                    out["today"][p] = out["today"].get(p, 0.0) + r["cost"]
+                    out["today"]["total"] += r["cost"]
+                if day.startswith(month):
+                    out["month"][p] = out["month"].get(p, 0.0) + r["cost"]
+                    out["month"]["total"] += r["cost"]
+        return out
+
+    def snapshot(self):
+        with self.lock:
+            d = json.loads(json.dumps(self.data))
+        d.pop("days", None)
+        rows = d["providers"].values()
+        d["total"] = {k: sum(r.get(k, 0) for r in rows)
+                      for k in ("input", "output", "cached", "requests", "estimated", "cost")}
+        d["total"]["tokens"] = d["total"]["input"] + d["total"]["output"]
+        d["spend"] = self.spend()
+        return d
+
+
+LEDGER = Ledger(USAGE_FILE)
+
+
+def usd(v):
+    return f"${v:.2f}" if v >= 1 or v == 0 else f"${v:.4f}".rstrip("0").rstrip(".") if v < 0.01 else f"${v:.3f}"
+
+
+def budget_block(provider, est_cost):
+    """Return a reason string if this spend isn't allowed, else None."""
+    g = CONFIG.data["global"]
+    if g["paused"]:
+        return "All AI spending is paused. Turn it back on under Settings → Spending."
+    s = LEDGER.spend()
+    if g["request_limit"] is not None and est_cost > g["request_limit"]:
+        return (f"This request could cost up to {usd(est_cost)}, over your per-request cap of "
+                f"{usd(g['request_limit'])}. Shorten the conversation, lower the max reply, or raise the cap.")
+    for period, key in (("today", "daily_limit"), ("month", "monthly_limit")):
+        lim = g[key]
+        if lim is not None and s[period]["total"] + est_cost > lim:
+            word = "daily" if period == "today" else "monthly"
+            spent = s[period]["total"]
+            if spent >= lim:
+                return f"The {word} budget for all providers is used up ({usd(spent)} of {usd(lim)}). Raise it under Settings → Spending."
+            return (f"This request could cost up to {usd(est_cost)}, but only {usd(lim - spent)} is left of the "
+                    f"{word} budget for all providers. Raise it under Settings → Spending.")
+    row = CONFIG.provider(provider)
+    if row:
+        name = NAMES[provider]
+        if not row["enabled"]:
+            return f"{name} is switched off under Settings → Providers."
+        for period, key in (("today", "daily_limit"), ("month", "monthly_limit")):
+            lim = row[key]
+            spent = s[period].get(provider, 0.0)
+            if lim is not None and spent + est_cost > lim:
+                word = "daily" if period == "today" else "monthly"
+                if spent >= lim:
+                    return f"The {word} {name} budget is used up ({usd(spent)} of {usd(lim)}). Raise it under Settings → Providers."
+                return (f"This request could cost up to {usd(est_cost)}, but only {usd(lim - spent)} is left of the "
+                        f"{word} {name} budget. Raise it under Settings → Providers.")
+    return None
+
+
+# ---------------------------------------------------------------- usage parsing
+def usage_of(obj):
+    """Return (input, output, cached) found in one response object or stream event, else None."""
+    if not isinstance(obj, dict):
+        return None
+    candidates = [obj.get("usage"), obj.get("usageMetadata"), obj.get("usage_metadata")]
+    for k in ("message", "response"):
+        if isinstance(obj.get(k), dict):
+            candidates += [obj[k].get("usage"), obj[k].get("usageMetadata")]
+    candidates.append(obj)
+    for u in candidates:
+        if not isinstance(u, dict):
+            continue
+        inp = (u.get("prompt_tokens") or u.get("input_tokens") or u.get("promptTokenCount")
+               or u.get("prompt_eval_count"))
+        out = (u.get("completion_tokens") or u.get("output_tokens") or u.get("candidatesTokenCount")
+               or u.get("eval_count"))
+        if inp is None and out is None:
+            continue
+        out = (out or 0) + (u.get("thoughtsTokenCount") or 0)
+        cached = (u.get("cache_read_input_tokens") or u.get("cachedContentTokenCount")
+                  or (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
+        cache_write = u.get("cache_creation_input_tokens") or 0
+        if "input_tokens" in u and ("cache_read_input_tokens" in u or cache_write):
+            inp = (inp or 0) + cached + cache_write
+        return int(inp or 0), int(out or 0), int(cached or 0)
+    return None
+
+
+def text_of(obj):
+    if not isinstance(obj, dict):
+        return ""
+    c = (obj.get("choices") or [{}])[0] if isinstance(obj.get("choices"), list) and obj.get("choices") else {}
+    parts = [
+        (c.get("delta") or {}).get("content"), (c.get("message") or {}).get("content"), c.get("text"),
+        (obj.get("delta") or {}).get("text"),
+        obj.get("message", {}).get("content") if isinstance(obj.get("message"), dict) else None,
+        obj.get("response"), obj.get("reply"), obj.get("output") if isinstance(obj.get("output"), str) else None,
+    ]
+    for cand in obj.get("candidates") or []:
+        for p in ((cand.get("content") or {}).get("parts") or []):
+            parts.append(p.get("text"))
+    if isinstance(obj.get("content"), list):
+        parts += [b.get("text") for b in obj["content"] if isinstance(b, dict)]
+    return "".join(p for p in parts if isinstance(p, str))
+
+
+def estimate_tokens(req):
+    return len(json.dumps(req.get("messages") or req.get("contents") or req.get("prompt") or "")) // 4 \
+        + len(str(req.get("system") or "")) // 4
+
+
+class Meter:
+    def __init__(self, req_json, provider_hint):
+        self.req = req_json if isinstance(req_json, dict) else {}
+        self.model = self.req.get("model")
+        self.hint = provider_hint
+        self.inp = self.out = self.cached = 0
+        self.seen = False
+        self.text = []
+
+    def feed(self, obj):
+        if not isinstance(obj, dict):
+            return
+        self.model = obj.get("model") or (obj.get("message") or {}).get("model") or obj.get("modelVersion") or self.model
+        self.hint = obj.get("provider") or self.hint
+        u = usage_of(obj)
+        if u:
+            self.seen = True
+            self.inp, self.out, self.cached = max(self.inp, u[0]), max(self.out, u[1]), max(self.cached, u[2])
+        self.text.append(text_of(obj))
+
+    def commit(self):
+        prov = provider_for(self.hint, self.model)
+        if self.seen:
+            LEDGER.add(prov, self.model, self.inp, self.out, self.cached)
+        else:
+            est_in, est_out = estimate_tokens(self.req), len("".join(self.text)) // 4
+            if est_in or est_out:
+                LEDGER.add(prov, self.model, est_in, est_out, estimated=True)
+
+
+# ---------------------------------------------------------------- provider calls
+def to_anthropic(req, max_out):
+    system = "\n\n".join(m["content"] for m in req.get("messages", []) if m.get("role") == "system")
+    msgs = []
+    for m in req.get("messages", []):
+        if m.get("role") not in ("user", "assistant"):
+            continue
+        if msgs and msgs[-1]["role"] == m["role"]:
+            msgs[-1]["content"] += "\n\n" + m["content"]
+        else:
+            msgs.append({"role": m["role"], "content": m["content"]})
+    body = {"model": req["model"], "messages": msgs, "max_tokens": max_out, "stream": bool(req.get("stream"))}
+    if system:
+        body["system"] = system
+    if req.get("temperature") is not None:
+        body["temperature"] = req["temperature"]
+    return body
+
+
+def provider_request(provider, req, max_out):
+    row = CONFIG.provider(provider)
+    base, key = row["base"].rstrip("/"), row["key"]
+    if provider == "anthropic":
+        body = to_anthropic(req, max_out)
+        headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
+        return base + "/messages", body, headers
+    body = dict(req)
+    body.setdefault("max_tokens", max_out)
+    if body.get("stream") and provider in USAGE_IN_STREAM:
+        body.setdefault("stream_options", {"include_usage": True})
+    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+    return base + "/chat/completions", body, headers
+
+
+def test_provider(provider):
+    row = CONFIG.provider(provider)
+    if not row or not row["key"]:
+        return {"ok": False, "message": "No key saved for this provider."}
+    base = row["base"].rstrip("/")
+    if provider == "anthropic":
+        url, headers = base + "/models", {"x-api-key": row["key"], "anthropic-version": "2023-06-01"}
+    else:
+        url, headers = base + "/models", {"Authorization": "Bearer " + row["key"]}
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
+            data = json.loads(r.read() or b"{}")
+        ids = [m.get("id") or m.get("name") for m in (data.get("data") or data.get("models") or [])]
+        return {"ok": True, "message": f"Key works · {len(ids)} models · {int((time.time() - t0) * 1000)} ms",
+                "models": [i for i in ids if i][:60]}
+    except urllib.error.HTTPError as e:
+        hint = {401: "key rejected", 403: "key lacks permission", 429: "rate limited"}.get(e.code, e.reason)
+        return {"ok": False, "message": f"HTTP {e.code}: {hint}"}
+    except Exception as e:
+        return {"ok": False, "message": f"Couldn't reach {base}: {e}"}
+
+
+# ---------------------------------------------------------------- static assets
+ICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="112" fill="#0c1013"/>
+<path d="M136 152 L256 376 L376 152" fill="none" stroke="#7cc4e4" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="256" cy="152" r="26" fill="#e3e9ed"/>
+</svg>"""
+
+MANIFEST = {
+    "name": "VIREÁX Console", "short_name": "VIREÁX", "start_url": "/", "scope": "/",
+    "display": "standalone", "background_color": "#0c1013", "theme_color": "#0c1013",
+    "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}],
+}
+
+HOP_BY_HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer",
+              "upgrade", "proxy-authorization", "proxy-authenticate", "content-length",
+              "content-encoding"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "VireaxConsole/2.0"
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s  %s\n" % (self.address_string(), fmt % args))
+
+    # -- helpers
+    def _send(self, code, body, ctype, extra=None):
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-cache")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _json(self, code, obj):
+        self._send(code, json.dumps(obj), "application/json")
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n) if n else b""
+
+    def _authed(self, allow_bearer=False):
+        tok = self.headers.get("X-Console-Token", "")
+        if not tok and allow_bearer:
+            auth = self.headers.get("Authorization", "")
+            tok = auth[7:] if auth.startswith("Bearer ") else ""
+        return bool(tok) and secrets.compare_digest(tok, CONFIG.token)
+
+    def _deny(self):
+        self._json(401, {"error": "Console token missing or wrong. Enter it under Settings → Chat "
+                                  "(it's printed in the server's terminal when it starts)."})
+
+    # -- routes
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        path = url.path
+        if path in ("/", "/index.html"):
+            return self._send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if path == "/manifest.json":
+            return self._send(200, json.dumps(MANIFEST), "application/manifest+json")
+        if path == "/icon.svg":
+            return self._send(200, ICON, "image/svg+xml")
+        if path == "/config":
+            d = CONFIG.public()
+            d["spend"] = LEDGER.spend()
+            d["authed"] = self._authed()
+            return self._json(200, d)
+        if path == "/usage":
+            return self._json(200, LEDGER.snapshot())
+        if path == "/budget/check":
+            q = urllib.parse.parse_qs(url.query)
+            prov = provider_for((q.get("provider") or [""])[0], (q.get("model") or [""])[0])
+            try:
+                cost = float((q.get("cost") or ["0"])[0])
+            except ValueError:
+                cost = 0.0
+            reason = budget_block(prov, cost)
+            return self._json(200, {"allowed": reason is None, "reason": reason, "provider": prov})
+        if path == "/healthz":
+            return self._json(200, {"ok": True, "upstream": UPSTREAM})
+        if path.startswith("/api/"):
+            if not self._authed():
+                return self._deny()
+            return self._proxy_upstream("GET", None, {})
+        self._send(404, "Not found", "text/plain")
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/config":
+            if not self._authed():
+                return self._deny()
+            try:
+                CONFIG.update(json.loads(self._body() or b"{}"))
+            except Exception as e:
+                return self._json(400, {"error": f"Couldn't save: {e}"})
+            d = CONFIG.public()
+            d["spend"] = LEDGER.spend()
+            d["authed"] = True
+            return self._json(200, d)
+        m = re.fullmatch(r"/providers/(\w+)/test", path)
+        if m:
+            if not self._authed():
+                return self._deny()
+            return self._json(200, test_provider(m.group(1)))
+        if path == "/usage/ingest":
+            if not self._authed(allow_bearer=True):
+                return self._deny()
+            try:
+                items = json.loads(self._body() or b"null")
+                items = items if isinstance(items, list) else [items]
+                cost = 0.0
+                for it in items:
+                    prov = provider_for(it.get("provider"), it.get("model"))
+                    cost += LEDGER.add(prov, it.get("model"), it.get("input_tokens", 0),
+                                       it.get("output_tokens", 0), it.get("cached_tokens", 0))
+                return self._json(200, {"recorded": len(items), "cost": round(cost, 6)})
+            except Exception as e:
+                return self._json(400, {"error": f"Expected JSON object or list: {e}"})
+        if path == "/usage/reset":
+            if not self._authed(allow_bearer=True):
+                return self._deny()
+            LEDGER.reset()
+            return self._json(200, LEDGER.snapshot())
+        if path.startswith("/api/"):
+            if not self._authed():
+                return self._deny()
+            return self._gateway()
+        self._send(404, "Not found", "text/plain")
+
+    # -- chat gateway
+    def _gateway(self):
+        body = self._body()
+        try:
+            req = json.loads(body) if body else {}
+        except Exception:
+            req = {}
+        model = str(req.get("model") or "")
+        provider = provider_for(None, model)
+        row = CONFIG.provider(provider) if provider != "other" else None
+        direct = bool(row and row["key"])
+        max_out = int(req.get("max_tokens") or CONFIG.data["global"]["max_output"])
+
+        est_cost = CONFIG.cost(provider, model, estimate_tokens(req), max_out) if provider != "other" else 0.0
+        reason = budget_block(provider, est_cost)
+        if reason:
+            return self._json(429, {"error": reason})
+        if not direct:   # VIREÁX, or a provider model with no key stored here
+            return self._proxy_upstream("POST", body, req)
+
+        url, out_body, headers = provider_request(provider, req, max_out)
+        meter = Meter(req, provider)
+        r = urllib.request.Request(url, data=json.dumps(out_body).encode(), headers=headers, method="POST")
+        try:
+            resp = urllib.request.urlopen(r, timeout=300)
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:600].decode("utf-8", "replace")
+            try:
+                j = json.loads(detail)
+                detail = (j.get("error") or {}).get("message") if isinstance(j.get("error"), dict) else j.get("error") or detail
+            except Exception:
+                pass
+            return self._json(e.code, {"error": f"{NAMES[provider]} returned HTTP {e.code}: {detail}"})
+        except Exception as e:
+            return self._json(502, {"error": f"Couldn't reach {NAMES[provider]}: {e}"})
+
+        ctype = resp.headers.get("Content-Type", "")
+        try:
+            if "event-stream" in ctype:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                self.send_header("X-Provider", provider)
+                self.end_headers()
+                for line in resp:
+                    s = line.decode("utf-8", "replace").strip()
+                    if not s.startswith("data:"):
+                        if provider != "anthropic":
+                            self.wfile.write(line)
+                            self.wfile.flush()
+                        continue
+                    payload = s[5:].strip()
+                    obj = None
+                    if payload.startswith("{"):
+                        try:
+                            obj = json.loads(payload)
+                            meter.feed(obj)
+                        except Exception:
+                            obj = None
+                    if provider == "anthropic":
+                        if obj and obj.get("type") == "content_block_delta":
+                            txt = (obj.get("delta") or {}).get("text")
+                            if txt:
+                                chunk = {"choices": [{"delta": {"content": txt}}]}
+                                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+                                self.wfile.flush()
+                        elif obj and obj.get("type") == "error":
+                            msg = (obj.get("error") or {}).get("message", "stream error")
+                            self.wfile.write(f"data: {json.dumps({'error': msg})}\n\n".encode())
+                    else:
+                        self.wfile.write(line)
+                        self.wfile.flush()
+                if provider == "anthropic":
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+            else:
+                data = resp.read()
+                try:
+                    obj = json.loads(data)
+                    meter.feed(obj)
+                except Exception:
+                    obj = None
+                if provider == "anthropic" and isinstance(obj, dict):
+                    obj = {"model": obj.get("model"), "provider": provider,
+                           "choices": [{"message": {"role": "assistant", "content": text_of(obj)}}],
+                           "usage": obj.get("usage")}
+                    data = json.dumps(obj).encode()
+                self._send(200, data, "application/json", {"X-Provider": provider})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            resp.close()
+            try:
+                meter.commit()
+            except Exception as e:
+                sys.stderr.write(f"usage ledger error: {e}\n")
+
+    def _proxy_upstream(self, method, body, req_json):
+        target = UPSTREAM + self.path[len("/api"):]
+        headers = {"Content-Type": self.headers.get("Content-Type", "application/json"),
+                   "Accept": self.headers.get("Accept", "*/*")}
+        auth = self.headers.get("Authorization")
+        if UPSTREAM_KEY:
+            headers["Authorization"] = "Bearer " + UPSTREAM_KEY
+        elif auth:
+            headers["Authorization"] = auth
+        r = urllib.request.Request(target, data=body or None, headers=headers, method=method)
+        try:
+            resp = urllib.request.urlopen(r, timeout=300)
+        except urllib.error.HTTPError as e:
+            resp = e
+        except Exception as e:
+            return self._json(502, {"error": f"VIREÁX isn't answering at {UPSTREAM}: {e}"})
+
+        status = resp.status if hasattr(resp, "status") else resp.code
+        ctype = resp.headers.get("Content-Type", "")
+        meter = Meter(req_json, resp.headers.get("X-Provider")) if method == "POST" and status < 400 else None
+        try:
+            self.send_response(status)
+            for k, v in resp.headers.items():
+                if k.lower() not in HOP_BY_HOP:
+                    self.send_header(k, v)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            if "event-stream" in ctype or "ndjson" in ctype or "jsonl" in ctype:
+                for line in resp:
+                    self.wfile.write(line)
+                    self.wfile.flush()
+                    if meter:
+                        s = line.decode("utf-8", "replace").strip()
+                        if s.startswith("data:"):
+                            s = s[5:].strip()
+                        if s.startswith("{"):
+                            try:
+                                meter.feed(json.loads(s))
+                            except Exception:
+                                pass
+            else:
+                data = resp.read()
+                self.wfile.write(data)
+                if meter and "json" in ctype:
+                    try:
+                        meter.feed(json.loads(data))
+                    except Exception:
+                        pass
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            resp.close()
+            if meter:
+                try:
+                    meter.commit()
+                except Exception as e:
+                    sys.stderr.write(f"usage ledger error: {e}\n")
+
+
+if __name__ == "__main__":
+    srv = ThreadingHTTPServer((BIND, PORT), Handler)
+    keys = [NAMES[p] for p in PROVIDERS if CONFIG.provider(p)["key"]]
+    print(f"VIREÁX Console on http://{BIND}:{PORT}  →  VIREÁX at {UPSTREAM}")
+    print(f"  data:          {DATA}")
+    print(f"  provider keys: {', '.join(keys) if keys else 'none yet (add them in the app)'}")
+    if os.environ.get("ADMIN_TOKEN") or os.environ.get("USAGE_TOKEN"):
+        print("  console token: from environment")
+    else:
+        print(f"  console token: {CONFIG.token}   ← enter this in the app under Settings")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass

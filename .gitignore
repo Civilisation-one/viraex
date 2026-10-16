@@ -1,0 +1,6 @@
+# Runtime data: provider API keys, console token and spend ledger. Never commit.
+console.json
+usage.json
+*.tmp
+__pycache__/
+.env
