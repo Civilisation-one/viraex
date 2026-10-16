@@ -40,6 +40,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -817,8 +818,25 @@ class Handler(BaseHTTPRequestHandler):
                     sys.stderr.write(f"usage ledger error: {e}\n")
 
 
+class ConsoleServer(ThreadingHTTPServer):
+    # Python sets SO_REUSEADDR, which on Windows lets two programs share one port silently:
+    # local requests reach one, Tailscale requests the other. Refuse to share instead.
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 if __name__ == "__main__":
-    srv = ThreadingHTTPServer((BIND, PORT), Handler)
+    try:
+        srv = ConsoleServer((BIND, PORT), Handler)
+    except OSError as e:
+        print(f"Can't use port {PORT}: another program is already using it ({e}).\n"
+              f"Find it with:  netstat -ano | findstr :{PORT}\n"
+              f"Or start the console on another port, e.g. PORT=8787.", file=sys.stderr)
+        sys.exit(2)
     keys = [NAMES[p] for p in PROVIDERS if CONFIG.provider(p)["key"]]
     print(f"VIREÁX Console on http://{BIND}:{PORT}  →  VIREÁX at {UPSTREAM}")
     print(f"  data:          {DATA}")
