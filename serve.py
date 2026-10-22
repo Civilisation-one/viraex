@@ -33,7 +33,12 @@ Endpoints
   POST /usage/ingest               record calls VIREÁX/GIR made elsewhere
   POST /usage/reset                zero the ledger
   GET  /budget/check?provider=x&cost=0.02   ask before spending (for GIR)
-  /api/*                           chat gateway (OpenAI-style request body)
+  /api/*                           chat gateway (OpenAI-style request body);
+                                   model "vireax-reason" runs the reasoning protocol
+  GET/POST /reason/config          reasoner models per role
+  GET/POST /reason/memory          approved memory + pending proposals (approve/reject/edit/delete)
+  GET  /reason/export              memory and benchmarks as JSON
+  GET/POST /reason/bench           benchmarks with frozen rules, baseline and calibration
 """
 import datetime as dt
 import json
@@ -50,6 +55,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import reasoner
+
 # Windows: console/log output may default to a legacy code page that can't print "Á" or "→".
 for _stream in (sys.stdout, sys.stderr):
     try:
@@ -65,6 +72,7 @@ PORT = int(os.environ.get("PORT", "8080"))
 DATA = Path(os.environ.get("DATA_DIR", HERE))
 CONFIG_FILE = DATA / "console.json"
 USAGE_FILE = Path(os.environ.get("USAGE_FILE", DATA / "usage.json"))
+REASONER_FILE = DATA / "reasoner.json"
 
 PROVIDERS = ["anthropic", "openai", "google", "mistral", "xai", "deepseek"]
 NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google Gemini",
@@ -465,11 +473,12 @@ class Meter:
     def commit(self):
         prov = provider_for(self.hint, self.model)
         if self.seen:
-            LEDGER.add(prov, self.model, self.inp, self.out, self.cached)
-        else:
-            est_in, est_out = estimate_tokens(self.req), len("".join(self.text)) // 4
-            if est_in or est_out:
-                LEDGER.add(prov, self.model, est_in, est_out, estimated=True)
+            return LEDGER.add(prov, self.model, self.inp, self.out, self.cached)
+        est_in, est_out = estimate_tokens(self.req), len("".join(self.text)) // 4
+        if est_in or est_out:
+            self.inp, self.out = est_in, est_out
+            return LEDGER.add(prov, self.model, est_in, est_out, estimated=True)
+        return 0.0
 
 
 # ---------------------------------------------------------------- provider calls
@@ -498,7 +507,7 @@ def provider_request(provider, req, max_out):
         body = to_anthropic(req, max_out)
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
         return base + "/messages", body, headers
-    body = dict(req)
+    body = {k: v for k, v in req.items() if v is not None}
     body.setdefault("max_tokens", max_out)
     if body.get("stream") and provider in USAGE_IN_STREAM:
         body.setdefault("stream_options", {"include_usage": True})
@@ -527,6 +536,70 @@ def test_provider(provider):
         return {"ok": False, "message": f"HTTP {e.code}: {hint}"}
     except Exception as e:
         return {"ok": False, "message": f"Couldn't reach {base}: {e}"}
+
+
+# ---------------------------------------------------------------- reasoning engine
+def call_model(model, messages, max_tokens, temperature=None):
+    """One non-streaming call for the reasoner, through the same budgets and ledger as chats.
+    Returns (text, info). Raises reasoner.Blocked or reasoner.CallError."""
+    provider = provider_for(None, model)
+    row = CONFIG.provider(provider) if provider != "other" else None
+    max_tokens = min(int(max_tokens), int(CONFIG.data["global"]["max_output"]) * 4)
+    req = {"model": model, "messages": messages, "max_tokens": max_tokens, "stream": False}
+    if temperature is not None:
+        req["temperature"] = temperature
+    est = CONFIG.cost(provider, model, estimate_tokens(req), max_tokens) if provider != "other" else 0.0
+    reason = budget_block(provider, est)
+    if reason:
+        raise reasoner.Blocked(reason)
+    if row and row["key"]:
+        url, body, headers = provider_request(provider, req, max_tokens)
+        who = NAMES[provider]
+    else:
+        url, body = UPSTREAM + "/v1/chat/completions", req
+        headers = {"Content-Type": "application/json"}
+        if UPSTREAM_KEY:
+            headers["Authorization"] = "Bearer " + UPSTREAM_KEY
+        who = "VIREÁX"
+    r = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(r, timeout=300) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as e:
+        detail = e.read()[:400].decode("utf-8", "replace")
+        raise reasoner.CallError(f"{who} returned HTTP {e.code} for {model}: {detail}")
+    except Exception as e:
+        raise reasoner.CallError(f"Couldn't reach {who} for {model}: {e}")
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        raise reasoner.CallError(f"{who} sent a reply that isn't JSON for {model}")
+    if isinstance(obj, dict) and obj.get("error"):
+        err = obj["error"]
+        raise reasoner.CallError(f"{who}: {err.get('message') if isinstance(err, dict) else err}")
+    meter = Meter(req, provider if provider != "other" else None)
+    meter.feed(obj)
+    cost = meter.commit()
+    return text_of(obj), {"model": obj.get("model") or model, "provider": provider,
+                          "input": meter.inp, "output": meter.out, "estimated": not meter.seen,
+                          "cost": round(max(cost, 0.0), 6)}
+
+
+def default_reason_model():
+    """Model used when none is set: Claude Opus if an Anthropic key is stored, else the dearest
+    priced model of the first provider with a key, else VIREÁX itself."""
+    if CONFIG.provider("anthropic")["key"]:
+        return "claude-opus-5-5"
+    for p in PROVIDERS:
+        if CONFIG.provider(p)["key"]:
+            same = [m for m in CONFIG.data["prices"] if m["p"] == p]
+            if same:
+                return max(same, key=lambda m: m["out"])["id"]
+    return "vireax"
+
+
+REASON_STORE = reasoner.Store(REASONER_FILE)
+ENGINE = reasoner.Engine(call_model, REASON_STORE, default_reason_model)
 
 
 # ---------------------------------------------------------------- static assets
@@ -609,6 +682,25 @@ class Handler(BaseHTTPRequestHandler):
                 cost = 0.0
             reason = budget_block(prov, cost)
             return self._json(200, {"allowed": reason is None, "reason": reason, "provider": prov})
+        if path == "/reason/config":
+            if not self._authed():
+                return self._deny()
+            return self._json(200, {"settings": REASON_STORE.settings(), "default_model": default_reason_model(),
+                                    "roles": ["intake"] + reasoner.ROLES + ["synthesis"]})
+        if path == "/reason/memory":
+            if not self._authed():
+                return self._deny()
+            return self._json(200, REASON_STORE.memory_view())
+        if path == "/reason/bench":
+            if not self._authed():
+                return self._deny()
+            return self._json(200, {"benchmarks": REASON_STORE.benchmarks()})
+        if path == "/reason/export":
+            if not self._authed():
+                return self._deny()
+            return self._send(200, json.dumps(REASON_STORE.export(), indent=1, ensure_ascii=False),
+                              "application/json; charset=utf-8",
+                              {"Content-Disposition": 'attachment; filename="vireax-memory.json"'})
         if path == "/healthz":
             return self._json(200, {"ok": True, "upstream": UPSTREAM})
         if path.startswith("/api/"):
@@ -649,6 +741,21 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"recorded": len(items), "cost": round(cost, 6)})
             except Exception as e:
                 return self._json(400, {"error": f"Expected JSON object or list: {e}"})
+        if path in ("/reason/config", "/reason/memory", "/reason/bench"):
+            if not self._authed():
+                return self._deny()
+            try:
+                act = json.loads(self._body() or b"{}")
+                if path == "/reason/config":
+                    return self._json(200, {"settings": REASON_STORE.update_settings(act),
+                                            "default_model": default_reason_model()})
+                if path == "/reason/memory":
+                    return self._json(200, REASON_STORE.memory_action(act))
+                return self._json(200, {"benchmarks": REASON_STORE.bench_action(act)})
+            except KeyError as e:
+                return self._json(404, {"error": str(e).strip("'")})
+            except (ValueError, TypeError) as e:
+                return self._json(400, {"error": str(e)})
         if path == "/usage/reset":
             if not self._authed(allow_bearer=True):
                 return self._deny()
@@ -668,6 +775,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             req = {}
         model = str(req.get("model") or "")
+        if model.lower() == reasoner.MODEL_ID:
+            return self._reason(req)
         provider = provider_for(None, model)
         row = CONFIG.provider(provider) if provider != "other" else None
         direct = bool(row and row["key"])
@@ -758,6 +867,63 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 sys.stderr.write(f"usage ledger error: {e}\n")
 
+    def _reason(self, req):
+        msgs = req.get("messages") or []
+        system = "\n\n".join(m.get("content", "") for m in msgs if m.get("role") == "system")
+        stream = bool(req.get("stream"))
+        if stream:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("X-Provider", "vireax-reason")
+            self.end_headers()
+
+        def emit(ev):
+            if stream:
+                self.wfile.write(f"data: {json.dumps({'vx_event': ev}, ensure_ascii=False)}\n\n".encode())
+                self.wfile.flush()
+
+        try:
+            result = ENGINE.run(msgs, system, emit)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except reasoner.Blocked as e:
+            if not stream:
+                return self._json(429, {"error": str(e)})
+            return self._sse_end({"error": f"Stopped by spending controls: {e}"})
+        except (reasoner.CallError, ValueError) as e:
+            if not stream:
+                return self._json(502, {"error": str(e)})
+            return self._sse_end({"error": str(e)})
+        except Exception as e:
+            sys.stderr.write(f"reasoner error: {e!r}\n")
+            if not stream:
+                return self._json(500, {"error": f"Reasoner failed: {e}"})
+            return self._sse_end({"error": f"Reasoner failed: {e}"})
+        trace = {k: result[k] for k in ("simple", "task", "ledger", "verification", "proposals",
+                                        "calls", "cost", "separation")}
+        if not stream:
+            return self._json(200, {"model": reasoner.MODEL_ID, "provider": "vireax-reason",
+                                    "choices": [{"message": {"role": "assistant", "content": result["answer"]}}],
+                                    "vireax_trace": dict(trace, stages=result["stages"])})
+        try:
+            text = result["answer"]
+            for i in range(0, len(text), 240):
+                chunk = {"choices": [{"delta": {"content": text[i:i + 240]}}]}
+                self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
+            self._sse_end({"vx_event": dict(trace, stage="done", status="done")})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _sse_end(self, obj):
+        try:
+            self.wfile.write(f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def _proxy_upstream(self, method, body, req_json):
         target = UPSTREAM + self.path[len("/api"):]
         headers = {"Content-Type": self.headers.get("Content-Type", "application/json"),
@@ -840,6 +1006,7 @@ if __name__ == "__main__":
     keys = [NAMES[p] for p in PROVIDERS if CONFIG.provider(p)["key"]]
     print(f"VIREÁX Console on http://{BIND}:{PORT}  →  VIREÁX at {UPSTREAM}")
     print(f"  data:          {DATA}")
+    print(f"  reasoner:      model \"{reasoner.MODEL_ID}\" → {REASON_STORE.settings()['model'] or default_reason_model()}")
     print(f"  provider keys: {', '.join(keys) if keys else 'none yet (add them in the app)'}")
     if os.environ.get("ADMIN_TOKEN") or os.environ.get("USAGE_TOKEN"):
         print("  console token: from environment")
