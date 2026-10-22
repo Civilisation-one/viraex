@@ -10,6 +10,9 @@
       -Log                               write output to console.log instead of the screen
                                          (used by the auto-start task)
 
+  Reasoning runs on the civ-intelligence-layer orchestration service. Start it first with
+  that repo's scripts\start-windows.ps1; this script then finds ORCH_URL and ORCH_TOKEN.
+
   Settings, provider keys and the spend ledger are kept in
   %LOCALAPPDATA%\VIREAX-Console, outside the repository.
 #>
@@ -54,6 +57,15 @@ $env:VIREAX_URL = $VireaxUrl
 $env:PORT = "$Port"
 $env:DATA_DIR = $data
 $env:PYTHONUTF8 = "1"
+
+# Reasoning ("vireax-reason") runs on the civ-intelligence-layer orchestration service.
+# Its scripts\start-windows.ps1 writes the address and token here.
+$intel = Join-Path $env:LOCALAPPDATA "civ-intelligence-layer\tokens.json"
+if (-not $env:ORCH_TOKEN -and (Test-Path $intel)) {
+    $t = Get-Content $intel -Raw | ConvertFrom-Json
+    $env:ORCH_TOKEN = $t.orch_token
+    if (-not $env:ORCH_URL) { $env:ORCH_URL = $(if ($t.orch_url) { $t.orch_url } else { "http://127.0.0.1:8710" }) }
+}
 
 $exe = $python[0]
 $pyArgs = @()

@@ -10,7 +10,7 @@ It runs on the machine that hosts VIREÁX and is reached from the phone over Tai
 - **Talk to providers directly.** Anthropic, OpenAI, Google Gemini, Mistral, xAI and DeepSeek, using keys stored on the server. Model `vireax` goes to VIREÁX; a provider's model goes straight to that provider when its key is saved.
 - **Token counter** for all providers: input, output, cached tokens, requests and cost, read from each provider's own usage reports.
 - **Request cost calculator.** Tap the message box to see the estimated tokens and cost before sending, across 14 models.
-- **Reasoning protocol.** Chat with model `vireax-reason` to run the VIREÁX agent spec in [`vireax_spec.md`](vireax_spec.md): six roles as separate calls, calculations recomputed on the server, an objection ledger, and memory that is only saved when you approve it. See [Reasoning protocol](#reasoning-protocol).
+- **Reasoning protocol.** Chat with model `vireax-reason` to run the VIREÁX agent spec through the Civilisation.One intelligence layer: routed calls with receipts, calculations recomputed in code, an objection ledger, and memory that is only saved when you approve it. See [Reasoning protocol](#reasoning-protocol).
 - **Live spending control.** Daily and monthly budgets per provider and overall, a per-request cap, an on/off switch per provider and one switch to stop all spending. Requests that would go over a limit are refused before they are sent.
 
 ## Run it
@@ -68,29 +68,41 @@ To keep it running, use the systemd unit in [`deploy/vireax-console.service`](de
 
 ## Reasoning protocol
 
-`reasoner.py` implements the task protocol in `vireax_spec.md` behind the gateway, so every call uses the stored keys and is checked against the budgets and metered in the ledger like any chat.
+Model `vireax-reason` runs the VIREÁX agent spec ([`vireax_spec.md`](vireax_spec.md)) on the **Civilisation.One intelligence layer** ([civ-intelligence-layer](https://github.com/Civilisation-one/civ-intelligence-layer)). The Console doesn't call providers for it: it forwards the chat to the orchestration service, which sends every model call through the MKONE router. The router picks the model under its policy, enforces data-class rules and budgets, and keeps a receipt for each call.
 
-1. **Intake** classifies the message and sets the claim, objective and criteria. Simple messages get one direct answer; complex ones get the full protocol (Settings → Reasoner can force it always).
-2. **Mirror, Critic, Evidence** run in parallel, plus **Decision** when there are options and **Training** when you want practice. Each sees only the conversation and the task definition, never another role's output.
-3. **Verification** recomputes every calculation the Evidence role lists, with a safe arithmetic evaluator, and marks it match or mismatch. Claims the engine can't check are labelled *not checked*; there is no web lookup.
-4. **Synthesis** writes the reply in the spec's format for complex analysis and rules on each objection: upheld, answered or unresolved, with the test that would settle it. Objections it doesn't rule on stay unresolved.
-5. **Memory** is proposed, never saved automatically. Proposals appear under the reply and in Settings → Reasoner; only approved items are sent to models. You can edit, delete, export or clear them.
+```text
+phone → Console (this repo) → orchestration :8710 → MKONE router :8700 → Claude / other providers
+```
 
-The reply's trace shows every call with its model, tokens and cost. If all roles use one model the trace says so: they are separate prompts, not independent models. Set a different model per role in Settings → Reasoner to make them more independent.
+The reply's trace shows each routed call with its model, tokens, cost and receipt, the objection ledger, arithmetic recomputed in code, and claims nobody could check. If all roles used one model, the trace says they are separate prompts, not independent minds.
 
-**Benchmarks** (Settings → Reasoner) measure improvement in code: log a prediction with a confidence, record the outcome later, and the first N resolved entries form a fixed baseline for Brier score, accuracy and calibration. Criteria can't be edited after creation and outcomes can't be changed once recorded.
+What the Console keeps:
 
-A protocol run is 3 to 7 calls. The per-request cap applies to each call; daily and monthly budgets are checked before every call, so a run stops cleanly when one is reached.
+- **Run settings** (Settings → Reasoner): data class, budget and time limit per run, and preferred router models per role (registry IDs such as `anthropic/claude-opus-5-5`; the router may refuse them).
+- **Memory** you approve. Proposals appear under replies and in Settings → Reasoner and are saved only when you tap Save. Approved memory is personal data, so it is only sent when a run's data class is personal or restricted, and then the router only uses models its policy allows for that class (local models by default).
+- **Benchmarks** with frozen rules, a fixed baseline, and Brier score, accuracy and calibration computed in code.
+- **Spending controls**: a run is refused if its budget would exceed the Console's global limits, and each routed call is recorded in the token ledger.
+
+### Start it on Windows
+
+```powershell
+cd $HOME\civ-intelligence-layer
+powershell -ExecutionPolicy Bypass -File scripts\start-windows.ps1     # router + orchestration; asks for the Anthropic key
+cd $HOME\VIREAX
+powershell -ExecutionPolicy Bypass -File deploy\windows\start.ps1      # finds ORCH_URL and ORCH_TOKEN automatically
+```
+
+Elsewhere, set `ORCH_URL` and `ORCH_TOKEN` for `serve.py` yourself. Settings → Reasoner shows whether the Console can reach the orchestration service and how many models the router has ready.
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/v1/chat/completions` with `"model": "vireax-reason"` | Run the protocol. With `"stream": true`, progress arrives as `{"vx_event": …}` lines before the reply |
-| `GET/POST /reason/config` | Model for all roles, per-role models, always-full switch |
+| `GET/POST /reason/config` | Run settings and orchestration status |
 | `GET/POST /reason/memory` | Approved memory and pending proposals; actions `approve`, `reject`, `add`, `edit`, `delete`, `clear` |
 | `GET /reason/export` | Memory and benchmarks as JSON |
 | `GET/POST /reason/bench` | Benchmarks; actions `create`, `record`, `resolve`, `delete` |
 
-All of these need the console token. Data lives in `reasoner.json` next to `console.json`, written with `0600` permissions and ignored by git. Run the tests with `python3 -m unittest discover -s tests`.
+All need the console token. Data lives in `reasoner.json` next to `console.json`, written with `0600` permissions and ignored by git. Tests: `python3 -m unittest discover -s tests`.
 
 ## Prices
 
