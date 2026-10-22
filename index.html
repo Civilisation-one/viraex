@@ -681,12 +681,29 @@ button { cursor: pointer; }
     </div>
 
     <div class="tab" id="tab-reasoner" role="tabpanel" hidden>
-      <p class="hint">Chat with model <code>vireax-reason</code> to run the VIREÁX protocol: Mirror, Critic and Evidence (plus Decision and Training when needed) answer separately, calculations are recomputed on the server, and every objection gets a ruling. Each call is checked against your spending limits first.</p>
+      <p class="hint">Chat with model <code>vireax-reason</code> to run the VIREÁX protocol on the Civilisation.One intelligence layer. Every model call goes through the MKONE router, which picks the model under its policy and keeps a receipt for each call. Calculations are recomputed in code and every objection gets a ruling.</p>
+      <div class="test-out" id="rOrch">Checking the intelligence layer…</div>
       <div class="sheet-actions"><button class="btn" id="rUse" type="button">Use the reasoner in chat</button></div>
+      <div class="row2">
+        <div class="field">
+          <label for="rClass">Data class</label>
+          <select id="rClass"><option value="public">Public</option><option value="internal">Internal</option><option value="personal">Personal</option><option value="restricted">Restricted</option></select>
+        </div>
+        <div class="field"><label for="rBudget">Budget per run</label><div class="dollar"><input id="rBudget" type="number" inputmode="decimal" min="0.01" max="20" step="0.05"></div></div>
+      </div>
+      <small class="hint" id="rClassHint"></small>
+      <div class="field"><label for="rTimeout">Time limit per run (seconds)</label><input id="rTimeout" type="number" inputmode="numeric" min="10" max="600" step="10"></div>
       <div class="field">
-        <label for="rModel">Model for all roles</label>
-        <input id="rModel" type="text" list="modelList" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="automatic">
-        <small id="rModelHint"></small>
+        <label for="rModel">Preferred model for all roles</label>
+        <input id="rModel" type="text" list="routerModels" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="let the router choose">
+        <small class="hint">A router registry ID, e.g. anthropic/claude-opus-5-5. It's a preference: the router still applies its policy and may refuse it.</small>
+        <datalist id="routerModels">
+          <option value="anthropic/claude-opus-5-5"></option><option value="anthropic/claude-sonnet-5-5"></option>
+          <option value="anthropic/claude-haiku-5-5"></option><option value="openai/gpt-6.1-sol"></option>
+          <option value="google/gemini-3.1-pro"></option><option value="mistral/mistral-medium-3.5"></option>
+          <option value="xai/grok-4.7"></option><option value="deepseek/deepseek-v4-pro"></option>
+          <option value="ollama/llama3.2-3b"></option>
+        </datalist>
       </div>
       <div class="toggle"><span>Run the full protocol on simple messages too</span><label class="switch"><input type="checkbox" id="rFull" aria-label="Always run the full protocol"><span></span></label></div>
       <details class="pcard"><summary>Model per role · use different models to make the roles more independent</summary><div id="rRoles" style="display:grid;gap:10px"></div></details>
@@ -1389,19 +1406,35 @@ button { cursor: pointer; }
     } catch (err) { $("rOut").textContent = err.message; }
   }
   function renderReasonerCfg() {
-    const s = rcfg.settings;
+    const s = rcfg.settings, o = rcfg.orchestration || {};
+    const h = o.health || {};
+    $("rOrch").innerHTML = !o.configured
+      ? `<span style="color:var(--warn)">Not connected.</span> Start the Console with ORCH_URL and ORCH_TOKEN set to the orchestration service.`
+      : h.ok ? `<span style="color:var(--ok)">Connected</span> · ${esc(o.url)} · router policy ${esc(String((h.router || {}).policy_version || "?"))} · ${(h.router || {}).models_ready ?? "?"} model(s) ready`
+      : `<span style="color:var(--bad)">Unreachable</span> · ${esc(o.url)} · ${esc(String(h.error || (h.router && h.router.error) || "no answer"))}`;
     $("rModel").value = s.model || "";
-    $("rModelHint").textContent = s.model ? "" : `Automatic: ${rcfg.default_model}${rcfg.default_model === "vireax" ? " (no provider key stored, so calls go to VIREÁX)" : ""}`;
     $("rFull").checked = !!s.always_full;
-    const label = { intake: "Intake", mirror: "Mirror", critic: "Critic", evidence: "Evidence", decision: "Decision", training: "Training", synthesis: "Synthesis" };
+    $("rClass").value = s.data_class || "internal";
+    $("rBudget").value = s.run_budget_usd ?? 0.5;
+    $("rTimeout").value = s.run_timeout_s ?? 180;
+    classHint();
+    const label = { intake: "Intake", mirror: "Mirror", critic: "Critic", evidence: "Evidence", decision: "Decision", training: "Training", synthesis: "Synthesis", answer: "Simple answers" };
     $("rRoles").innerHTML = rcfg.roles.map((r) => `<div class="field"><label for="rr-${r}">${label[r] || r}</label>
-      <input id="rr-${r}" data-role="${r}" type="text" list="modelList" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="same as above" value="${esc(s.roles[r] || "")}"></div>`).join("");
+      <input id="rr-${r}" data-role="${r}" type="text" list="routerModels" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="same as above" value="${esc(s.roles[r] || "")}"></div>`).join("");
   }
+  function classHint() {
+    const c = $("rClass").value;
+    $("rClassHint").textContent = c === "personal" || c === "restricted"
+      ? "Approved memory is sent with each run. The router only uses models its policy allows for this class — by default that means local models only."
+      : "Approved memory is personal data, so it isn't sent at this class. External models are allowed.";
+  }
+  $("rClass").addEventListener("change", classHint);
   $("rSave").onclick = async () => {
     const roles = {};
     $("rRoles").querySelectorAll("input[data-role]").forEach((i) => { roles[i.dataset.role] = i.value.trim(); });
     try {
-      const r = await api("/reason/config", { method: "POST", body: { model: $("rModel").value.trim(), always_full: $("rFull").checked, roles } });
+      const r = await api("/reason/config", { method: "POST", body: { model: $("rModel").value.trim(), always_full: $("rFull").checked, roles,
+        data_class: $("rClass").value, run_budget_usd: parseFloat($("rBudget").value) || 0.5, run_timeout_s: parseInt($("rTimeout").value, 10) || 180 } });
       rcfg = Object.assign(rcfg, r); renderReasonerCfg(); flash("Reasoner saved");
     } catch (err) { $("rOut").textContent = err.message; }
   };
@@ -1687,7 +1720,7 @@ button { cursor: pointer; }
     const em = effective(), [, ehi] = costRange(em, pv.inTok, pv.outMax), room = headroom(em.p, ehi);
     const note = (pv.text ? "" : "Message box is empty, so this is the cost of the context alone. ")
       + (pv.dropped ? `${pv.dropped} older message${pv.dropped === 1 ? "" : "s"} won't be sent (outside the context limit). ` : "")
-      + (isReason() ? "Reasoning protocol: up to 7 calls per message (intake, up to 5 roles, synthesis), each checked against your limits before it's sent. This estimate is for one call; tap a model below to estimate as. "
+      + (isReason() ? "Reasoning protocol: up to 7 routed calls per message, capped by the run budget under Settings → Reasoner. This estimate is for one call; tap a model below to estimate as. "
         : chatPriced() ? `Chat model is ${em.name}, so that price applies. ` : "Chatting with VIREÁX: tap a model below to estimate as. ")
       + (room.left != null ? `Headroom: ${money(room.left)} before the ${room.why}${ehi > room.left ? " — this request would be refused." : "."}` : "");
     $("cNote").textContent = note; $("cNote").hidden = !note;

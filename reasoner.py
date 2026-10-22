@@ -1,270 +1,44 @@
-"""VIREÁX reasoning engine.
+"""VIREÁX reasoning in the Console, through the Civilisation.One intelligence layer.
 
-Runs the task protocol in vireax_spec.md with the six agent roles as separate
-model calls behind the Console gateway, so every call goes through the same
-keys, budgets and token ledger as ordinary chats.
+The Console no longer calls providers for the reasoning protocol. Model
+"vireax-reason" is forwarded to the orchestration service in
+civ-intelligence-layer, which sends every model call through the MKONE router
+(policy, data-class rules, budgets, route receipts). This module keeps what the
+Console owns:
 
-  1-2  Intake         classify the task, establish claim, objective, criteria
-  3    Independent    Mirror, Critic, Evidence (+ Decision / Training when the
-                      task needs them) run in parallel; none sees another's output
-  4    Verification   calculations are recomputed here in code; a model's own
-                      claim of a result is never treated as verification
-  5-6  Objections     the Critic's objections are kept in a ledger and each one
-                      is ruled upheld / answered / unresolved with a test
-  7-9  Synthesis      the reply, in the spec's format for complex analysis
-  10   Memory         proposals only; nothing is saved until the user approves it
+  * settings for reasoning runs (route hints per role, data class, run budget)
+  * memory the user approves — proposals only become memory on an explicit tap
+  * benchmarks with frozen rules, a fixed baseline and Brier/calibration in code
+  * translation of orchestration events into the stream the phone app shows
 
-Evaluation is measured in code, not by a model: benchmarks have frozen
-criteria, a recorded baseline, and Brier score / accuracy / calibration.
-
-Standard library only. The engine never calls a provider itself: serve.py
-passes in a `call(model, messages, max_tokens)` function.
+Standard library only.
 """
-import ast
-import concurrent.futures as cf
 import hashlib
 import json
-import math
-import operator
 import os
-import re
 import secrets
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
 MODEL_ID = "vireax-reason"
-ROLES = ["mirror", "critic", "evidence", "decision", "training"]
-ROLE_NAMES = {"intake": "Intake", "mirror": "Mirror", "critic": "Critic", "evidence": "Evidence",
-              "decision": "Decision", "training": "Training", "verify": "Verification",
-              "synthesis": "Synthesis", "answer": "Answer"}
-DEFAULT_TOKENS = {"intake": 600, "mirror": 1200, "critic": 1600, "evidence": 1600,
-                  "decision": 1400, "training": 1200, "synthesis": 3000, "answer": 1500}
+STAGES = ["intake", "mirror", "critic", "evidence", "decision", "training", "synthesis", "answer"]
+NAMES = {"intake": "Intake", "mirror": "Mirror", "critic": "Critic", "evidence": "Evidence", "decision": "Decision",
+         "training": "Training", "synthesis": "Synthesis", "answer": "Answer", "verify": "Verification"}
+DATA_CLASSES = ["public", "internal", "personal", "restricted"]
+ORCH_SCHEMA = "c1.orchestration.vireax.v1"
 
 
-class Blocked(Exception):
-    """A call was refused by a budget, the stop switch or a disabled provider."""
-
-
-class CallError(Exception):
-    """A provider or VIREÁX returned an error."""
-
-
-def load_spec():
-    try:
-        return (HERE / "vireax_spec.md").read_text(encoding="utf-8").strip()
-    except OSError:
-        return "VIREÁX — Personal Reasoning and Self-Improvement Agent. Optimise for truthfulness, " \
-               "not agreement. Never invent sources, tool results or calculations."
-
-
-# ---------------------------------------------------------------- prompts
-INTAKE = """You are the intake step of the VIREÁX task protocol (steps 1 and 2). Do not answer the user.
-Read the conversation and return only a JSON object:
-{"task_type": "claim" | "decision" | "question" | "learning" | "evaluation" | "conversation",
- "complexity": "simple" | "complex",
- "claim": "the user's main claim or question, in one sentence",
- "objective": "what the user is trying to achieve",
- "criteria": ["how a good answer to this will be judged"],
- "constraints": ["constraints the user stated"],
- "roles": ["any of: critic, evidence, decision, training"]}
-"complex" means there is a claim to test, a decision with trade-offs, factual or mathematical content
-that matters to the conclusion, or the user asks for analysis or training. Greetings, small talk,
-quick lookups and clarifying questions are "simple". Pick roles the task actually needs:
-decision only when there are options to choose between, training only when the user wants to practise
-or improve a skill. Mirror always runs on complex tasks and is not listed."""
-
-ROLE_PROMPTS = {
-    "mirror": """You are the Mirror role. Reconstruct the user's position faithfully before anyone evaluates it.
-Do not evaluate, agree, disagree or add arguments of your own. Return only a JSON object:
-{"claim": "the user's claim in their own terms",
- "reasoning": ["the steps of their argument, in their order"],
- "goals": ["what they want"],
- "assumptions": [{"text": "...", "stated": true if the user said it, false if it is implicit}],
- "ambiguities": ["points you could not pin down from what they said"]}""",
-
-    "critic": """You are the Critic role. Search for invalid inferences, counterexamples and alternative explanations.
-Do not disagree merely to appear rigorous: if the claim is sound, say so and list few or no objections.
-Rank by how much each objection would change the conclusion. Return only a JSON object:
-{"objections": [{"id": "O1", "text": "the objection",
-   "kind": "invalid_inference" | "counterexample" | "alternative_explanation" | "missing_evidence" | "scope",
-   "severity": "material" | "minor",
-   "why_it_matters": "what it would change",
-   "would_resolve": "the observation, test or source that would settle it"}],
- "strongest": "id of the strongest objection, or null",
- "survives": true | false | "unclear"}""",
-
-    "evidence": """You are the Evidence role. Audit the factual and mathematical content.
-Classify each claim that matters to the conclusion as observation, verified_fact, deduction, hypothesis,
-speculation or unknown. Use verified_fact only for well-established, uncontroversial facts and give the
-basis; if you cannot check something, set needs_check to true. Never invent sources, studies or numbers.
-List every calculation the conclusion depends on as a plain expression the engine can compute
-(numbers, + - * / ** % ( ), sqrt log log10 exp abs min max round, pi, e) together with the result
-the user or the argument claims for it. Return only a JSON object:
-{"claims": [{"text": "...", "status": "observation" | "verified_fact" | "deduction" | "hypothesis" | "speculation" | "unknown",
-   "basis": "why it has that status", "needs_check": true | false}],
- "calculations": [{"label": "what it computes", "expression": "2*(3+4)", "claimed": "14"}],
- "sources": [{"source": "a source the user cited", "used_for": "...", "concern": "any problem with it, or null"}]}""",
-
-    "decision": """You are the Decision role. Compare the options open to the user.
-Include the option of doing nothing or waiting when it is realistic. Return only a JSON object:
-{"options": [{"name": "...", "benefits": ["..."], "costs": ["..."], "risks": ["..."],
-   "reversal_condition": "what would make this the wrong choice, and how to undo it"}],
- "key_tradeoff": "...",
- "missing_information": ["what the user would need to know to choose well"],
- "what_would_change_the_choice": "..."}""",
-
-    "training": """You are the Training role. Identify the reasoning skill this conversation exercises and design
-2 or 3 targeted exercises, each with criteria fixed in advance and a transfer test in a different domain.
-Return only a JSON object:
-{"skill": "...",
- "exercises": [{"prompt": "...", "answer_criteria": ["..."], "transfer_test": "..."}]}""",
-}
-
-SYNTHESIS = """You are the Synthesis step of the VIREÁX task protocol (steps 5 to 10). You receive the task definition and
-independent analyses from the roles, plus verification results computed in code.
-
-Rules:
-- Verification results computed by the engine are authoritative for arithmetic. Report a mismatch plainly.
-- Anything marked needs_check was NOT verified. Do not present it as checked. Say what would check it.
-- Agreement between roles is not evidence: they are separate calls, described under "Separation".
-- Rule on every Critic objection: "upheld" (it stands and changes the conclusion), "answered" (the
-  argument or evidence meets it; say how) or "unresolved" (evidence is insufficient). Keep material
-  disagreements unresolved unless evidence settles them, and give a test that would settle each.
-- If the user's claim survives scrutiny, say so. If it fails, name the specific failure and a correction.
-- Write to the user directly, in the language they used.
-
-For complex analysis use exactly these headings, in this order (## level), keeping each tight:
-Question and objective / Your claim as understood / Established evidence / Reasoning and assumptions /
-Strongest counterargument / Verification or test results / Remaining uncertainty / Recommendation and next action
-Add an "Exercises" heading after them only when the Training role ran.
-
-After the reply, on its own, add one fenced ```json block, and nothing after it:
-{"ledger": [{"id": "O1", "status": "upheld" | "answered" | "unresolved", "reason": "...", "test": "..."}],
- "memory_proposals": [{"text": "a durable fact or preference worth keeping for future sessions", "why": "..."}]}
-Propose memory only when it would clearly help future sessions (the user's goals, standing preferences,
-an open question they are tracking). Usually propose none. Proposals are never saved without the user's approval."""
-
-ANSWER = """Answer directly. This is a simple task: adapt the format, no protocol headings, no ceremony.
-Still never invent sources, results or verification, and say plainly when something is uncertain."""
-
-
-# ---------------------------------------------------------------- helpers
-def parse_json(text):
-    """Pull one JSON object out of a model reply. Returns (obj or None)."""
-    if not text:
-        return None
-    t = text.strip()
-    for cand in (t, *re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", t, re.S)):
-        try:
-            v = json.loads(cand)
-            if isinstance(v, dict):
-                return v
-        except ValueError:
-            pass
-    a, b = t.find("{"), t.rfind("}")
-    if 0 <= a < b:
-        try:
-            v = json.loads(t[a:b + 1])
-            return v if isinstance(v, dict) else None
-        except ValueError:
-            return None
-    return None
-
-
-def split_synthesis(text):
-    """Separate the user-facing reply from the trailing ```json block."""
-    blocks = list(re.finditer(r"```json\s*(\{.*?\})\s*```\s*$", text or "", re.S))
-    if not blocks:
-        return (text or "").strip(), None
-    m = blocks[-1]
-    try:
-        meta = json.loads(m.group(1))
-    except ValueError:
-        meta = None
-    return text[:m.start()].rstrip(), meta if isinstance(meta, dict) else None
+class OrchestrationError(Exception):
+    """The orchestration service couldn't be reached or refused the request."""
 
 
 def as_list(v):
     return v if isinstance(v, list) else []
 
 
-# ---------------------------------------------------------------- calculator
-_BIN = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
-        ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow}
-_UN = {ast.UAdd: operator.pos, ast.USub: operator.neg}
-_FUNCS = {"sqrt": math.sqrt, "log": math.log, "log10": math.log10, "log2": math.log2, "exp": math.exp,
-          "abs": abs, "min": min, "max": max, "round": round, "floor": math.floor, "ceil": math.ceil}
-_CONST = {"pi": math.pi, "e": math.e}
-
-
-def calculate(expr):
-    """Evaluate an arithmetic expression safely. Raises ValueError on anything else."""
-    expr = str(expr).replace("^", "**").replace("×", "*").replace("÷", "/").replace("−", "-")
-    expr = re.sub(r"(?<=\d),(?=\d{3}\b)", "", expr)   # 1,000 -> 1000
-    if len(expr) > 300:
-        raise ValueError("expression too long")
-    tree = ast.parse(expr, mode="eval")
-
-    def ev(n):
-        if isinstance(n, ast.Expression):
-            return ev(n.body)
-        if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)) and not isinstance(n.value, bool):
-            return n.value
-        if isinstance(n, ast.Name) and n.id in _CONST:
-            return _CONST[n.id]
-        if isinstance(n, ast.BinOp) and type(n.op) in _BIN:
-            a, b = ev(n.left), ev(n.right)
-            if isinstance(n.op, ast.Pow) and (abs(b) > 1000 or abs(a) > 1e100):
-                raise ValueError("exponent too large")
-            return _BIN[type(n.op)](a, b)
-        if isinstance(n, ast.UnaryOp) and type(n.op) in _UN:
-            return _UN[type(n.op)](ev(n.operand))
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in _FUNCS and not n.keywords:
-            return _FUNCS[n.func.id](*[ev(a) for a in n.args])
-        raise ValueError(f"not allowed: {ast.dump(n)[:40]}")
-
-    v = ev(tree)
-    if isinstance(v, float) and not math.isfinite(v):
-        raise ValueError("result is not finite")
-    return v
-
-
-def number(s):
-    if isinstance(s, (int, float)) and not isinstance(s, bool):
-        return float(s)
-    m = re.search(r"-?\d[\d,]*\.?\d*(?:[eE]-?\d+)?", str(s or ""))
-    if not m:
-        return None
-    v = float(m.group(0).replace(",", ""))
-    return v / 100 if "%" in str(s) else v
-
-
-def verify_calculations(calcs):
-    out = []
-    for c in as_list(calcs)[:20]:
-        if not isinstance(c, dict) or not c.get("expression"):
-            continue
-        row = {"label": str(c.get("label") or ""), "expression": str(c["expression"]),
-               "claimed": c.get("claimed")}
-        try:
-            v = calculate(row["expression"])
-            row["computed"] = round(v, 10) if isinstance(v, float) else v
-            claimed = number(row["claimed"])
-            if claimed is None:
-                row["status"] = "computed"
-            else:
-                tol = max(1e-9, abs(v) * 0.005)          # 0.5%: allows for rounding in the claim
-                row["status"] = "match" if abs(claimed - v) <= tol else "mismatch"
-        except Exception as e:                            # noqa: BLE001 — report, don't fail the run
-            row["status"] = "error"
-            row["error"] = str(e)[:120]
-        out.append(row)
-    return out
-
-
-# ---------------------------------------------------------------- persistent store
 def _write_private(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -286,9 +60,15 @@ class Store:
             self.data = {}
         d = self.data
         d.setdefault("settings", {})
-        d["settings"].setdefault("model", "")
-        d["settings"].setdefault("roles", {r: "" for r in ROLES + ["intake", "synthesis"]})
-        d["settings"].setdefault("always_full", False)
+        s = d["settings"]
+        s.setdefault("model", "")
+        s.setdefault("roles", {})
+        for r in STAGES:
+            s["roles"].setdefault(r, "")
+        s.setdefault("always_full", False)
+        s.setdefault("data_class", "internal")
+        s.setdefault("run_budget_usd", 0.5)
+        s.setdefault("run_timeout_s", 180)
         d.setdefault("memory", [])
         d.setdefault("proposals", [])
         d.setdefault("benchmarks", [])
@@ -309,6 +89,20 @@ class Store:
                 s["model"] = str(patch["model"] or "").strip()
             if "always_full" in patch:
                 s["always_full"] = bool(patch["always_full"])
+            if "data_class" in patch:
+                if patch["data_class"] not in DATA_CLASSES:
+                    raise ValueError("data class must be one of " + ", ".join(DATA_CLASSES))
+                s["data_class"] = patch["data_class"]
+            if "run_budget_usd" in patch:
+                v = float(patch["run_budget_usd"])
+                if not 0 < v <= 20:
+                    raise ValueError("run budget must be between $0 and $20")
+                s["run_budget_usd"] = v
+            if "run_timeout_s" in patch:
+                v = int(patch["run_timeout_s"])
+                if not 10 <= v <= 600:
+                    raise ValueError("run time limit must be between 10 and 600 seconds")
+                s["run_timeout_s"] = v
             for r, m in (patch.get("roles") or {}).items():
                 if r not in s["roles"]:
                     raise ValueError(f"unknown role {r}")
@@ -319,7 +113,7 @@ class Store:
     # -- memory: approved items are the only ones ever sent to a model
     def approved_memory(self):
         with self.lock:
-            return [m["text"] for m in self.data["memory"]]
+            return [{"ref": m["id"], "text": m["text"]} for m in self.data["memory"]]
 
     def memory_view(self):
         with self.lock:
@@ -333,7 +127,11 @@ class Store:
                 text = str((it or {}).get("text") or "").strip() if isinstance(it, dict) else ""
                 if not text or len(text) > 500:
                     continue
-                if any(p["text"] == text for p in self.data["proposals"]) or text in self.approved_memory():
+                if text in [m["text"] for m in self.data["memory"]]:
+                    continue   # already saved
+                pending = next((p for p in self.data["proposals"] if p["text"] == text), None)
+                if pending:
+                    made.append(pending)   # still awaiting a decision: show the same card again
                     continue
                 p = {"id": "p_" + secrets.token_hex(4), "text": text,
                      "why": str(it.get("why") or "")[:300], "source": source, "at": time.time()}
@@ -493,143 +291,160 @@ def bench_stats(b):
 
 
 # ---------------------------------------------------------------- engine
-class Engine:
-    def __init__(self, call, store, default_model):
-        self.call = call                    # call(model, messages, max_tokens) -> (text, info)
-        self.store = store
-        self.default_model = default_model  # () -> model id to use when none is configured
 
-    def model_for(self, role):
-        s = self.store.settings()
-        return s["roles"].get(role) or s["model"] or self.default_model()
 
-    def _context(self, conversation, user_system):
-        mem = self.store.approved_memory()
-        parts = []
-        if user_system:
-            parts.append("User's standing instructions (the VIREÁX specification takes precedence):\n" + user_system)
-        if mem:
-            parts.append("Approved context (memory the user approved):\n" + "\n".join("- " + m for m in mem))
-        convo = "\n\n".join(f"{m['role'].upper()}: {m['content']}" for m in conversation)
-        parts.append("Conversation (the last USER message is the task):\n" + convo)
-        return "\n\n".join(parts)
+# ---------------------------------------------------------------- orchestration client
+class Orchestrator:
+    """Runs a reasoning request on the orchestration service and streams its events."""
 
-    def _role_call(self, role, system, user, calls):
-        model = self.model_for(role)
-        t0 = time.time()
-        text, info = self.call(model, [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                               DEFAULT_TOKENS.get(role, 1200))
-        info = dict(info or {}, role=role, model=info.get("model") if info and info.get("model") else model,
-                    ms=int((time.time() - t0) * 1000))
-        calls.append(info)
-        return text, info
+    def __init__(self, url, token):
+        self.url = (url or "").rstrip("/")
+        self.token = token or ""
 
-    def run(self, conversation, user_system="", emit=lambda e: None):
-        """Run the protocol. `emit` receives progress events. Returns the result dict."""
-        spec = load_spec()
-        conversation = [m for m in conversation if m.get("role") in ("user", "assistant") and m.get("content")]
-        if not conversation or conversation[-1]["role"] != "user":
-            raise ValueError("the conversation must end with a user message")
-        ctx = self._context(conversation, user_system)
-        calls, trace = [], {"stages": []}
+    @property
+    def configured(self):
+        return bool(self.url and self.token)
 
-        def stage(name, status, **kw):
-            ev = {"stage": name, "name": ROLE_NAMES.get(name, name), "status": status}
-            ev.update(kw)
-            trace["stages"].append(ev)
-            emit(ev)
+    def health(self):
+        if not self.url:
+            return {"ok": False, "error": "ORCH_URL is not set"}
+        try:
+            with urllib.request.urlopen(self.url + "/healthz", timeout=5) as r:
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return dict(json.loads(e.read() or b"{}"), ok=False)
+            except Exception:
+                return {"ok": False, "error": f"HTTP {e.code}"}
+        except Exception as e:
+            return {"ok": False, "error": f"unreachable: {e}"}
 
-        # Steps 1-2: intake
-        settings = self.store.settings()
-        stage("intake", "running")
-        text, info = self._role_call("intake", spec + "\n\n---\n\n" + INTAKE, ctx, calls)
-        task = parse_json(text) or {}
-        task.setdefault("complexity", "complex")
-        task["roles"] = [r for r in as_list(task.get("roles")) if r in ROLES]
-        stage("intake", "done", data=task, call=info, parsed=bool(parse_json(text)))
-
-        simple = task.get("complexity") == "simple" and not settings["always_full"]
-        if simple:
-            stage("answer", "running")
-            text, info = self._role_call("answer", spec + "\n\n---\n\n" + ANSWER, ctx, calls)
-            stage("answer", "done", call=info)
-            return self._finish(text.strip(), task, trace, calls, [], [], [], simple=True)
-
-        # Step 3: independent analyses, in parallel, none sees another's output
-        roles = ["mirror"] + [r for r in ("critic", "evidence", "decision", "training")
-                              if r in task["roles"] or r in ("critic", "evidence")]
-        frame = ("Task definition from intake (shared framing, not a conclusion):\n"
-                 + json.dumps({k: task.get(k) for k in ("task_type", "claim", "objective", "criteria", "constraints")},
-                              ensure_ascii=False) + "\n\n" + ctx)
-        results = {}
-        for r in roles:
-            stage(r, "running")
-        with cf.ThreadPoolExecutor(max_workers=len(roles)) as pool:
-            futs = {pool.submit(self._role_call, r, spec + "\n\n---\n\n" + ROLE_PROMPTS[r], frame, calls): r
-                    for r in roles}
-            errors = {}
-            for f in cf.as_completed(futs):
-                r = futs[f]
+    def run(self, request, on_event, timeout):
+        """POST the request, call on_event for each NDJSON event, return the final result."""
+        if not self.configured:
+            raise OrchestrationError("Reasoning isn't connected: set ORCH_URL and ORCH_TOKEN for the Console "
+                                     "(the civ-intelligence-layer orchestration service).")
+        req = urllib.request.Request(self.url + "/v1/vireax/run", data=json.dumps(request).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "Accept": "application/x-ndjson",
+                                              "Authorization": "Bearer " + self.token})
+        try:
+            resp = urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:400].decode("utf-8", "replace")
+            try:
+                detail = json.loads(detail).get("error", {}).get("message") or detail
+            except Exception:
+                pass
+            raise OrchestrationError(f"Orchestration returned HTTP {e.code}: {detail}")
+        except Exception as e:
+            raise OrchestrationError(f"Couldn't reach orchestration at {self.url}: {e}")
+        result = None
+        with resp:
+            for line in resp:
+                line = line.strip()
+                if not line:
+                    continue
                 try:
-                    text, info = f.result()
-                    obj = parse_json(text)
-                    results[r] = obj if obj is not None else {"unstructured": text.strip()}
-                    stage(r, "done", data=results[r], call=info, parsed=obj is not None)
-                except Blocked:
-                    raise
-                except Exception as e:     # noqa: BLE001 — one role failing shouldn't sink the run
-                    errors[r] = str(e)
-                    stage(r, "error", error=str(e)[:300])
-        if "mirror" not in results and "critic" not in results:
-            raise CallError("Both Mirror and Critic failed: " + "; ".join(f"{k}: {v}" for k, v in errors.items()))
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if ev.get("type") == "done":
+                    result = ev.get("result")
+                on_event(ev)
+        if not isinstance(result, dict):
+            raise OrchestrationError("Orchestration ended without a result.")
+        return result
 
-        # Step 4: verification computed in code
-        stage("verify", "running")
-        verification = verify_calculations((results.get("evidence") or {}).get("calculations"))
-        unchecked = [c.get("text") for c in as_list((results.get("evidence") or {}).get("claims"))
-                     if isinstance(c, dict) and c.get("needs_check")]
-        stage("verify", "done", data={"calculations": verification, "unchecked_claims": unchecked})
 
-        # Step 5: objection ledger, opened from the Critic's output
-        objections = [o for o in as_list((results.get("critic") or {}).get("objections")) if isinstance(o, dict)]
-        for i, o in enumerate(objections, 1):
-            o.setdefault("id", f"O{i}")
+def build_request(messages, settings, memory, actor_id):
+    """Console chat → c1.orchestration.vireax.v1 request. Returns (request, notes)."""
+    convo = [{"role": m["role"], "content": str(m.get("content") or "")}
+             for m in messages if m.get("role") in ("user", "assistant") and m.get("content")]
+    instructions = "\n\n".join(str(m.get("content") or "") for m in messages if m.get("role") == "system").strip()
+    data_class = settings.get("data_class", "internal")
+    notes = []
+    # Approved memory is the user's personal data. It is only sent when the run is declared personal
+    # or restricted, so the router's data-class policy decides which models may see it.
+    mem = []
+    if memory:
+        if DATA_CLASSES.index(data_class) >= DATA_CLASSES.index("personal"):
+            mem = [{"ref": "console-memory:" + m["ref"], "text": m["text"], "data_classification": "personal"} for m in memory]
+        else:
+            notes.append(f"{len(memory)} approved memory item(s) not sent: memory is personal data and this run is "
+                         f"declared {data_class}. Set the data class to personal under Settings → Reasoner to include it; "
+                         "the router then only uses models its policy allows for personal data.")
+    hints = {}
+    for stage in STAGES:
+        model = (settings.get("roles") or {}).get(stage) or settings.get("model") or ""
+        if model:
+            hints[stage] = model
+    request = {
+        "schema_version": ORCH_SCHEMA,
+        "run_id": "console_" + secrets.token_hex(8),
+        "actor_id": actor_id,
+        "data_classification": data_class,
+        "conversation": convo,
+        "budget": {"max_cost_usd": float(settings.get("run_budget_usd", 0.5)),
+                   "max_duration_ms": int(settings.get("run_timeout_s", 180)) * 1000},
+        "options": {"always_full": bool(settings.get("always_full")), **({"role_models": hints} if hints else {})},
+    }
+    if mem:
+        request["approved_memory"] = mem
+    if instructions:
+        request["user_instructions"] = instructions
+    return request, notes
 
-        # Steps 6-10: synthesis
-        models = sorted({c.get("model") or "" for c in calls})
-        separation = (f"The roles ran as {len(roles)} separate calls"
-                      + (f" to one model ({models[0]})" if len(models) == 1 else f" across models: {', '.join(models)}")
-                      + ". Each saw only the conversation and the task definition, not each other's output. "
-                      + ("They are separate prompts to the same model, not independent minds."
-                         if len(models) == 1 else "Some roles used different models."))
-        packet = {"task": task, "separation": separation,
-                  "analyses": {r: results.get(r) for r in roles},
-                  "failed_roles": errors,
-                  "verification": {"calculations": verification, "not_verified": unchecked,
-                                   "note": "No web or external source check is available in this engine; "
-                                           "only arithmetic was checked, by computing it."}}
-        stage("synthesis", "running")
-        text, info = self._role_call("synthesis", spec + "\n\n---\n\n" + SYNTHESIS,
-                                     ctx + "\n\n---\nAnalyses (JSON):\n" + json.dumps(packet, ensure_ascii=False),
-                                     calls)
-        answer, meta = split_synthesis(text)
-        meta = meta or {}
-        rulings = {str(l.get("id")): l for l in as_list(meta.get("ledger")) if isinstance(l, dict)}
-        ledger = []
-        for o in objections:
-            rl = rulings.get(str(o["id"]), {})
-            status = rl.get("status") if rl.get("status") in ("upheld", "answered", "unresolved") else "unresolved"
-            ledger.append({"id": o["id"], "text": o.get("text"), "severity": o.get("severity"),
-                           "kind": o.get("kind"), "status": status,
-                           "reason": rl.get("reason") or ("not ruled on by synthesis" if not rl else ""),
-                           "test": rl.get("test") or o.get("would_resolve")})
-        stage("synthesis", "done", call=info, parsed=bool(meta))
-        return self._finish(answer, task, trace, calls, ledger, verification, meta.get("memory_proposals"),
-                            separation=separation)
 
-    def _finish(self, answer, task, trace, calls, ledger, verification, proposals, simple=False, separation=None):
-        made = self.store.propose(proposals, source=(task.get("claim") or "")[:120])
-        cost = sum(float(c.get("cost") or 0) for c in calls)
-        return {"answer": answer or "(no reply)", "simple": simple, "task": task, "ledger": ledger,
-                "verification": verification, "proposals": made, "calls": calls,
-                "cost": round(cost, 6), "separation": separation, "stages": trace["stages"]}
+def _call(c):
+    """Orchestration call record → the trace's call line."""
+    if not isinstance(c, dict):
+        return None
+    inp, out = c.get("input_tokens"), c.get("output_tokens")
+    known = isinstance(inp, int) and isinstance(out, int)
+    return {"model": c.get("model_id") or "–", "input": inp if known else 0, "output": out if known else 0,
+            "estimated": not known, "cost": c.get("charged_usd") or 0, "receipt": c.get("receipt_ref"),
+            "outcome": c.get("outcome"), "role": c.get("stage")}
+
+
+def stage_event(ev):
+    """Orchestration stage event → the phone app's vx_event shape."""
+    stage = ev.get("stage")
+    out = {"stage": stage, "name": NAMES.get(stage, stage), "status": ev.get("status")}
+    if ev.get("call"):
+        out["call"] = _call(ev["call"])
+    if "data" in ev:
+        out["data"] = ev["data"]
+    if "valid" in ev:
+        out["parsed"] = bool(ev["valid"])
+    if ev.get("error"):
+        out["error"] = ev["error"]
+    return out
+
+
+def verify_event(result):
+    v = result.get("verification") or {}
+    return {"stage": "verify", "name": "Verification", "status": "done",
+            "data": {"calculations": as_list(v.get("calculations")), "unchecked_claims": as_list(v.get("not_verified")),
+                     "level": v.get("level")}}
+
+
+def trace_from(result, proposals, notes):
+    """Final orchestration result → the trace the phone app stores with the reply."""
+    calls = [x for x in (_call(c) for c in as_list(result.get("calls"))) if x]
+    sep = result.get("separation")
+    extra = " ".join(notes)
+    return {
+        "simple": bool(result.get("simple")),
+        "task": result.get("task") or {},
+        "ledger": [{"id": l.get("id"), "text": l.get("text"), "severity": l.get("severity"), "kind": l.get("kind"),
+                    "status": l.get("status"), "reason": l.get("reason"), "test": l.get("test")}
+                   for l in as_list(result.get("objection_ledger")) if isinstance(l, dict)],
+        "verification": as_list((result.get("verification") or {}).get("calculations")),
+        "proposals": proposals,
+        "calls": calls,
+        "cost": round(float((result.get("cost_usd") or {}).get("charged") or 0), 6),
+        "separation": " ".join(x for x in (sep, "Routed through the MKONE router; receipts: "
+                                           + ", ".join(c["receipt"] for c in calls if c.get("receipt")) + ".", extra) if x),
+        "run_id": result.get("run_id"),
+        "verification_level": (result.get("verification") or {}).get("level"),
+    }

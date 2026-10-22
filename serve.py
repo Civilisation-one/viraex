@@ -18,6 +18,8 @@ Environment
   VIREAX_KEY     bearer token added to VIREÁX requests (optional)
   BIND / PORT    listen address and port               (default 0.0.0.0 / 8080)
   DATA_DIR       where console.json and usage.json live (default: this folder)
+  ORCH_URL       civ-intelligence-layer orchestration service, e.g. http://127.0.0.1:8710
+  ORCH_TOKEN     its bearer token. Model "vireax-reason" runs there, through the MKONE router
   ADMIN_TOKEN    console token; if unset one is generated on first start,
                  saved in console.json and printed below
 
@@ -34,7 +36,8 @@ Endpoints
   POST /usage/reset                zero the ledger
   GET  /budget/check?provider=x&cost=0.02   ask before spending (for GIR)
   /api/*                           chat gateway (OpenAI-style request body);
-                                   model "vireax-reason" runs the reasoning protocol
+                                   model "vireax-reason" runs the reasoning protocol on the
+                                   orchestration service (ORCH_URL), routed by the MKONE router
   GET/POST /reason/config          reasoner models per role
   GET/POST /reason/memory          approved memory + pending proposals (approve/reject/edit/delete)
   GET  /reason/export              memory and benchmarks as JSON
@@ -538,68 +541,10 @@ def test_provider(provider):
         return {"ok": False, "message": f"Couldn't reach {base}: {e}"}
 
 
-# ---------------------------------------------------------------- reasoning engine
-def call_model(model, messages, max_tokens, temperature=None):
-    """One non-streaming call for the reasoner, through the same budgets and ledger as chats.
-    Returns (text, info). Raises reasoner.Blocked or reasoner.CallError."""
-    provider = provider_for(None, model)
-    row = CONFIG.provider(provider) if provider != "other" else None
-    max_tokens = min(int(max_tokens), int(CONFIG.data["global"]["max_output"]) * 4)
-    req = {"model": model, "messages": messages, "max_tokens": max_tokens, "stream": False}
-    if temperature is not None:
-        req["temperature"] = temperature
-    est = CONFIG.cost(provider, model, estimate_tokens(req), max_tokens) if provider != "other" else 0.0
-    reason = budget_block(provider, est)
-    if reason:
-        raise reasoner.Blocked(reason)
-    if row and row["key"]:
-        url, body, headers = provider_request(provider, req, max_tokens)
-        who = NAMES[provider]
-    else:
-        url, body = UPSTREAM + "/v1/chat/completions", req
-        headers = {"Content-Type": "application/json"}
-        if UPSTREAM_KEY:
-            headers["Authorization"] = "Bearer " + UPSTREAM_KEY
-        who = "VIREÁX"
-    r = urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(r, timeout=300) as resp:
-            raw = resp.read()
-    except urllib.error.HTTPError as e:
-        detail = e.read()[:400].decode("utf-8", "replace")
-        raise reasoner.CallError(f"{who} returned HTTP {e.code} for {model}: {detail}")
-    except Exception as e:
-        raise reasoner.CallError(f"Couldn't reach {who} for {model}: {e}")
-    try:
-        obj = json.loads(raw)
-    except ValueError:
-        raise reasoner.CallError(f"{who} sent a reply that isn't JSON for {model}")
-    if isinstance(obj, dict) and obj.get("error"):
-        err = obj["error"]
-        raise reasoner.CallError(f"{who}: {err.get('message') if isinstance(err, dict) else err}")
-    meter = Meter(req, provider if provider != "other" else None)
-    meter.feed(obj)
-    cost = meter.commit()
-    return text_of(obj), {"model": obj.get("model") or model, "provider": provider,
-                          "input": meter.inp, "output": meter.out, "estimated": not meter.seen,
-                          "cost": round(max(cost, 0.0), 6)}
-
-
-def default_reason_model():
-    """Model used when none is set: Claude Opus if an Anthropic key is stored, else the dearest
-    priced model of the first provider with a key, else VIREÁX itself."""
-    if CONFIG.provider("anthropic")["key"]:
-        return "claude-opus-5-5"
-    for p in PROVIDERS:
-        if CONFIG.provider(p)["key"]:
-            same = [m for m in CONFIG.data["prices"] if m["p"] == p]
-            if same:
-                return max(same, key=lambda m: m["out"])["id"]
-    return "vireax"
-
-
+# ---------------------------------------------------------------- reasoning (via civ-intelligence-layer)
 REASON_STORE = reasoner.Store(REASONER_FILE)
-ENGINE = reasoner.Engine(call_model, REASON_STORE, default_reason_model)
+ORCH = reasoner.Orchestrator(os.environ.get("ORCH_URL", ""), os.environ.get("ORCH_TOKEN", ""))
+ACTOR_ID = os.environ.get("VIREAX_ACTOR_ID", "console-owner")
 
 
 # ---------------------------------------------------------------- static assets
@@ -685,8 +630,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/reason/config":
             if not self._authed():
                 return self._deny()
-            return self._json(200, {"settings": REASON_STORE.settings(), "default_model": default_reason_model(),
-                                    "roles": ["intake"] + reasoner.ROLES + ["synthesis"]})
+            return self._json(200, {"settings": REASON_STORE.settings(), "roles": reasoner.STAGES,
+                                    "data_classes": reasoner.DATA_CLASSES,
+                                    "orchestration": {"url": ORCH.url or None, "configured": ORCH.configured,
+                                                      "health": ORCH.health()}})
         if path == "/reason/memory":
             if not self._authed():
                 return self._deny()
@@ -747,8 +694,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 act = json.loads(self._body() or b"{}")
                 if path == "/reason/config":
-                    return self._json(200, {"settings": REASON_STORE.update_settings(act),
-                                            "default_model": default_reason_model()})
+                    return self._json(200, {"settings": REASON_STORE.update_settings(act)})
                 if path == "/reason/memory":
                     return self._json(200, REASON_STORE.memory_action(act))
                 return self._json(200, {"benchmarks": REASON_STORE.bench_action(act)})
@@ -868,46 +814,70 @@ class Handler(BaseHTTPRequestHandler):
                 sys.stderr.write(f"usage ledger error: {e}\n")
 
     def _reason(self, req):
+        """Forward to the orchestration service; every model call there goes through the router."""
         msgs = req.get("messages") or []
-        system = "\n\n".join(m.get("content", "") for m in msgs if m.get("role") == "system")
+        settings = REASON_STORE.settings()
         stream = bool(req.get("stream"))
+        budget = float(settings.get("run_budget_usd", 0.5))
+        # The Console's own spending controls still apply: refuse a run that could exceed them.
+        reason = budget_block("other", budget)   # global limits; the router enforces per-provider ones
+        if reason:
+            return self._json(429, {"error": reason}) if not stream else self._sse_start() or self._sse_end({"error": reason})
+        try:
+            request, notes = reasoner.build_request(msgs, settings, REASON_STORE.approved_memory(), ACTOR_ID)
+        except Exception as e:
+            return self._json(400, {"error": f"Couldn't build the reasoning request: {e}"})
         if stream:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("X-Accel-Buffering", "no")
-            self.send_header("X-Provider", "vireax-reason")
-            self.end_headers()
+            self._sse_start()
+
+        seen = {}
 
         def emit(ev):
-            if stream:
-                self.wfile.write(f"data: {json.dumps({'vx_event': ev}, ensure_ascii=False)}\n\n".encode())
-                self.wfile.flush()
+            if not (stream and ev.get("type") == "stage"):
+                return
+            out = reasoner.stage_event(ev)
+            # Orchestration reports a role's call and its validated output separately; the app keeps one event per stage.
+            if out["status"] == "done":
+                out = dict(seen.get(out["stage"], {}), **out)
+                seen[out["stage"]] = out
+            self.wfile.write(f"data: {json.dumps({'vx_event': out}, ensure_ascii=False)}\n\n".encode())
+            self.wfile.flush()
 
         try:
-            result = ENGINE.run(msgs, system, emit)
+            result = ORCH.run(request, emit, timeout=int(settings.get("run_timeout_s", 180)) + 30)
         except (BrokenPipeError, ConnectionResetError):
             return
-        except reasoner.Blocked as e:
-            if not stream:
-                return self._json(429, {"error": str(e)})
-            return self._sse_end({"error": f"Stopped by spending controls: {e}"})
-        except (reasoner.CallError, ValueError) as e:
-            if not stream:
-                return self._json(502, {"error": str(e)})
-            return self._sse_end({"error": str(e)})
-        except Exception as e:
-            sys.stderr.write(f"reasoner error: {e!r}\n")
-            if not stream:
-                return self._json(500, {"error": f"Reasoner failed: {e}"})
-            return self._sse_end({"error": f"Reasoner failed: {e}"})
-        trace = {k: result[k] for k in ("simple", "task", "ledger", "verification", "proposals",
-                                        "calls", "cost", "separation")}
+        except reasoner.OrchestrationError as e:
+            return self._sse_end({"error": str(e)}) if stream else self._json(502, {"error": str(e)})
+
+        # Record each routed call in the Console's ledger so its budgets see the spend.
+        for c in reasoner.as_list(result.get("calls")):
+            model = str(c.get("model_id") or "")
+            if not model or c.get("outcome") == "denied":
+                continue
+            inp, out = c.get("input_tokens"), c.get("output_tokens")
+            known = isinstance(inp, int) and isinstance(out, int)
+            try:
+                LEDGER.add(provider_for(None, model), model.split("/")[-1], inp if known else 0, out if known else 0,
+                           estimated=not known)
+            except Exception as e:
+                sys.stderr.write(f"ledger error: {e}\n")
+
+        if result.get("outcome") != "completed" or not result.get("answer"):
+            err = result.get("error") or {}
+            msg = f"Reasoning run {result.get('outcome', 'failed')}: {err.get('message') or err.get('code') or 'no answer'}"
+            if err.get("code") == "NO_ELIGIBLE_MODEL":
+                msg += " — the router has no model it may use for this request. Check the router's provider keys and policy."
+            return self._sse_end({"error": msg}) if stream else self._json(502, {"error": msg, "result": result})
+
+        proposals = REASON_STORE.propose(result.get("memory_proposals"), source=(result.get("task") or {}).get("claim", "")[:120])
+        trace = reasoner.trace_from(result, proposals, notes)
         if not stream:
             return self._json(200, {"model": reasoner.MODEL_ID, "provider": "vireax-reason",
                                     "choices": [{"message": {"role": "assistant", "content": result["answer"]}}],
-                                    "vireax_trace": dict(trace, stages=result["stages"])})
+                                    "vireax_trace": dict(trace, stages=[reasoner.verify_event(result)])})
         try:
+            self.wfile.write(f"data: {json.dumps({'vx_event': reasoner.verify_event(result)}, ensure_ascii=False)}\n\n".encode())
             text = result["answer"]
             for i in range(0, len(text), 240):
                 chunk = {"choices": [{"delta": {"content": text[i:i + 240]}}]}
@@ -915,6 +885,14 @@ class Handler(BaseHTTPRequestHandler):
             self._sse_end({"vx_event": dict(trace, stage="done", status="done")})
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def _sse_start(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Provider", "vireax-reason")
+        self.end_headers()
 
     def _sse_end(self, obj):
         try:
@@ -1006,7 +984,8 @@ if __name__ == "__main__":
     keys = [NAMES[p] for p in PROVIDERS if CONFIG.provider(p)["key"]]
     print(f"VIREÁX Console on http://{BIND}:{PORT}  →  VIREÁX at {UPSTREAM}")
     print(f"  data:          {DATA}")
-    print(f"  reasoner:      model \"{reasoner.MODEL_ID}\" → {REASON_STORE.settings()['model'] or default_reason_model()}")
+    print(f"  reasoner:      model \"{reasoner.MODEL_ID}\" → "
+          + (f"orchestration at {ORCH.url}" if ORCH.configured else "not connected (set ORCH_URL and ORCH_TOKEN)"))
     print(f"  provider keys: {', '.join(keys) if keys else 'none yet (add them in the app)'}")
     if os.environ.get("ADMIN_TOKEN") or os.environ.get("USAGE_TOKEN"):
         print("  console token: from environment")
