@@ -1,6 +1,7 @@
-# Runtime data: provider API keys, console token and spend ledger. Never commit.
+# Runtime data: provider API keys, console token, spend ledger and reasoner memory. Never commit.
 console.json
 usage.json
 *.tmp
 __pycache__/
 .env
+reasoner.json

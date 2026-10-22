@@ -436,6 +436,80 @@ button { cursor: pointer; }
 .cost .usd.over { border-color: var(--bad); color: var(--bad); }
 .usage-row .paused { color: var(--bad); font-weight: 500; }
 
+/* reasoning trace */
+.live { display: flex; flex-wrap: wrap; gap: 6px; }
+.stg {
+  font: 500 11px/1 var(--mono); padding: 5px 8px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+}
+.stg.running { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 50%, transparent); animation: pulse 1.2s ease-in-out infinite; }
+.stg.done { color: var(--fg); }
+.stg.error { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.trace { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); margin-top: 4px; }
+.trace > summary {
+  padding: 8px 12px; cursor: pointer; font: 12px/1.4 var(--mono); color: var(--muted);
+  list-style: none; display: flex; gap: 8px; align-items: center;
+}
+.trace > summary::-webkit-details-marker { display: none; }
+.trace > summary::before { content: "›"; transition: transform .15s; display: inline-block; }
+.trace[open] > summary::before { transform: rotate(90deg); }
+.trace .tbody { padding: 0 12px 12px; display: grid; gap: 12px; }
+.trace h5 { margin: 0; font: 500 10.5px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+.trace ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.trace li { font-size: 13.5px; line-height: 1.45; }
+.trace .meta { font: 11.5px/1.35 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.trace pre {
+  margin: 4px 0 0; padding: 8px 10px; max-height: 260px; overflow: auto;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+  font: 11.5px/1.45 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.trace details summary { font: 12px/1.4 var(--mono); color: var(--muted); cursor: pointer; }
+.badge {
+  display: inline-block; font: 500 10.5px/1 var(--mono); letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 3px 6px; border-radius: 5px; margin-right: 6px; vertical-align: 1px;
+  border: 1px solid var(--line); color: var(--muted);
+}
+.badge.upheld, .badge.mismatch, .badge.error { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.badge.unresolved { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.badge.answered, .badge.match { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.props { display: grid; gap: 8px; margin-top: 4px; }
+.prop {
+  border: 1px dashed var(--accent); border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.prop .lbl { font: 500 10.5px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.prop p { margin: 0; font-size: 14px; }
+.prop small { color: var(--muted); font-size: 12.5px; }
+.prop textarea { width: 100%; min-height: 60px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 15px; }
+.prop .actions { flex-wrap: wrap; }
+.prop.approved { border-style: solid; border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
+.prop.approved .lbl { color: var(--ok); }
+.prop.rejected { opacity: 0.6; border-color: var(--line); }
+.prop.rejected .lbl { color: var(--muted); }
+.hint { margin: 0; color: var(--muted); font-size: 13.5px; }
+.hint code { font: 12.5px var(--mono); background: var(--raised); padding: 1px 5px; border-radius: 4px; }
+.mem-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mem-list li {
+  border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  padding: 10px 12px; display: grid; gap: 6px; font-size: 14px;
+}
+.mem-list li.pending { border-style: dashed; border-color: var(--accent); }
+.mem-list .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.mem-list textarea { width: 100%; min-height: 60px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); font-size: 15px; }
+.bcard { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 14px; display: grid; gap: 10px; }
+.bcard h3 { margin: 0; font: 600 15.5px/1.2 var(--body); }
+.bcard .crit { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stats > div { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 2px; min-width: 0; }
+.stats .lbl { font: 500 10.5px/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.stats b { font: 600 17px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
+.stats small { font: 11px/1.3 var(--mono); color: var(--muted); }
+.verdict { font: 500 12.5px/1.3 var(--mono); }
+.verdict.improved { color: var(--ok); } .verdict.regressed { color: var(--bad); }
+.recs { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
+.recs li { padding-block: 8px; border-top: 1px solid var(--line); display: grid; gap: 4px; font-size: 13.5px; }
+.recs .actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
 @media (max-width: 360px) { .spend-hero { grid-template-columns: 1fr; } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -501,6 +575,7 @@ button { cursor: pointer; }
     <button type="button" role="tab" id="tb-chat" data-tab="chat" aria-selected="true">Chat</button>
     <button type="button" role="tab" id="tb-providers" data-tab="providers" aria-selected="false">Providers</button>
     <button type="button" role="tab" id="tb-spending" data-tab="spending" aria-selected="false">Spending</button>
+    <button type="button" role="tab" id="tb-reasoner" data-tab="reasoner" aria-selected="false">Reasoner</button>
   </nav>
   <div class="page-body">
 
@@ -603,6 +678,50 @@ button { cursor: pointer; }
       <h4>By provider</h4>
       <ul class="spend-list" id="spList"></ul>
       <div class="test-out" id="spLive">Live · refreshes every 5 seconds</div>
+    </div>
+
+    <div class="tab" id="tab-reasoner" role="tabpanel" hidden>
+      <p class="hint">Chat with model <code>vireax-reason</code> to run the VIREÁX protocol: Mirror, Critic and Evidence (plus Decision and Training when needed) answer separately, calculations are recomputed on the server, and every objection gets a ruling. Each call is checked against your spending limits first.</p>
+      <div class="sheet-actions"><button class="btn" id="rUse" type="button">Use the reasoner in chat</button></div>
+      <div class="field">
+        <label for="rModel">Model for all roles</label>
+        <input id="rModel" type="text" list="modelList" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="automatic">
+        <small id="rModelHint"></small>
+      </div>
+      <div class="toggle"><span>Run the full protocol on simple messages too</span><label class="switch"><input type="checkbox" id="rFull" aria-label="Always run the full protocol"><span></span></label></div>
+      <details class="pcard"><summary>Model per role · use different models to make the roles more independent</summary><div id="rRoles" style="display:grid;gap:10px"></div></details>
+      <div class="test-out" id="rOut"></div>
+      <div class="sheet-actions"><button class="btn primary" id="rSave" type="button">Save reasoner</button></div>
+
+      <h4>Memory</h4>
+      <p class="hint">Only approved items are sent to models. A proposal stays a proposal until you tap Save.</p>
+      <ul class="mem-list" id="mPending"></ul>
+      <ul class="mem-list" id="mList"></ul>
+      <div class="field"><label for="mNew">Add a memory yourself</label><textarea id="mNew" placeholder="e.g. I'm deciding whether to open-source the GIR gateway by December"></textarea></div>
+      <div class="sheet-actions">
+        <button class="btn" id="mAdd" type="button">Add</button>
+        <button class="btn" id="mExport" type="button">Export JSON</button>
+        <button class="btn danger" id="mClear" type="button">Delete all</button>
+      </div>
+      <div class="confirm-row" id="mConfirm" hidden>
+        <span>Delete every memory and proposal?</span>
+        <button class="btn danger" id="mClearYes" type="button">Delete all</button>
+        <button class="btn" id="mClearNo" type="button">Cancel</button>
+      </div>
+      <div class="test-out" id="mOut"></div>
+
+      <h4>Benchmarks</h4>
+      <p class="hint">Log a prediction with your confidence before you know the outcome, then record what happened. The first resolved entries form a fixed baseline; later ones are compared with it. Rules can't be edited once created.</p>
+      <div id="bList" style="display:grid;gap:12px"></div>
+      <details class="pcard"><summary>New benchmark</summary>
+        <div style="display:grid;gap:10px">
+          <div class="field"><label for="bName">Name</label><input id="bName" type="text" placeholder="e.g. Project timelines"></div>
+          <div class="field"><label for="bCrit">Criteria, one per line</label><textarea id="bCrit" placeholder="Prediction is written before work starts&#10;Outcome is judged on the date set in the prediction"></textarea></div>
+          <div class="field"><label for="bN">Baseline size</label><input id="bN" type="number" inputmode="numeric" min="3" max="100" value="10"></div>
+          <div class="sheet-actions"><button class="btn primary" id="bCreate" type="button">Create</button></div>
+        </div>
+      </details>
+      <div class="test-out" id="bOut"></div>
     </div>
 
   </div>
@@ -711,14 +830,95 @@ button { cursor: pointer; }
       return p.split(/\n{2,}/).map((para) => para.trim() ? "<p>" + inline(esc(para.trim())).replace(/\n/g, "<br>") + "</p>" : "").join("");
     }).join("");
   }
-  function bubble(role, content, extra = "") {
+  function bubble(role, content, extra = "", trace = null, mi = -1) {
     const el = document.createElement("div");
     el.className = `msg ${role === "user" ? "user" : "bot"} ${extra}`;
     el.innerHTML = `<span class="who">${role === "user" ? "You" : "VIREÁX"}</span><div class="body"></div>`;
     const body = el.querySelector(".body");
     if (role === "user") body.textContent = content; else body.innerHTML = md(content);
+    if (trace) el.insertAdjacentHTML("beforeend", traceHTML(trace, mi));
     return el;
   }
+
+  // ---- reasoning protocol trace ----
+  const isReason = () => String(cfg.model || "").trim().toLowerCase() === "vireax-reason";
+  const callLine = (c) => c ? `${esc(String(c.model || ""))} · ${fmt((c.input || 0) + (c.output || 0))} tok${c.estimated ? " (estimated)" : ""} · ${money(c.cost || 0)}` : "";
+  function liveHTML(stages) {
+    return `<div class="live">${Object.values(stages).map((ev) =>
+      `<span class="stg ${ev.status}">${esc(ev.name)}${ev.status === "running" ? "…" : ev.status === "error" ? " ✕" : " ✓"}</span>`).join("")}</div>`;
+  }
+  function jsonBlock(v) { return `<pre>${esc(JSON.stringify(v, null, 1))}</pre>`; }
+  function traceHTML(t, mi) {
+    const ledger = t.ledger || [], calls = t.calls || [], verif = t.verification || [];
+    const standing = ledger.filter((l) => l.status !== "answered").length;
+    const summary = (t.simple ? "Simple task · direct answer" : "Protocol")
+      + ` · ${calls.length} call${calls.length === 1 ? "" : "s"} · ${money(t.cost || 0)}`
+      + (ledger.length ? ` · ${ledger.length} objection${ledger.length === 1 ? "" : "s"}, ${standing} standing` : "");
+    const parts = [];
+    if (t.task && t.task.claim) {
+      parts.push(`<div><h5>Task</h5><ul><li>${esc(String(t.task.claim))}<div class="meta">${esc(String(t.task.task_type || ""))} · ${esc(String(t.task.complexity || ""))}${(t.task.criteria || []).length ? " · judged on: " + esc(t.task.criteria.join("; ")) : ""}</div></li></ul></div>`);
+    }
+    if (ledger.length) {
+      parts.push(`<div><h5>Objection ledger</h5><ul>${ledger.map((l) => `<li><span class="badge ${esc(l.status)}">${esc(l.status)}</span>${esc(String(l.text || ""))}
+        <div class="meta">${esc(l.id)}${l.severity ? " · " + esc(l.severity) : ""}${l.reason ? " · " + esc(String(l.reason)) : ""}</div>
+        ${l.test ? `<div class="meta">Would settle it: ${esc(String(l.test))}</div>` : ""}</li>`).join("")}</ul></div>`);
+    }
+    const unchecked = ((t.stages || []).find((s) => s.stage === "verify" && s.data) || { data: {} }).data.unchecked_claims || [];
+    if (verif.length || unchecked.length) {
+      parts.push(`<div><h5>Verification</h5><ul>${verif.map((v) => `<li><span class="badge ${esc(v.status)}">${esc(v.status)}</span>${esc(v.label || v.expression)}
+        <div class="meta">${esc(v.expression)} = ${v.computed !== undefined ? esc(String(v.computed)) : "–"}${v.claimed != null && v.claimed !== "" ? " · claimed " + esc(String(v.claimed)) : ""}${v.error ? " · " + esc(v.error) : ""}</div></li>`).join("")}
+        ${unchecked.map((c) => `<li><span class="badge unresolved">not checked</span>${esc(String(c))}</li>`).join("")}</ul></div>`);
+    }
+    const roles = (t.stages || []).filter((s) => s.status !== "running");
+    if (roles.length) {
+      parts.push(`<div><h5>Calls</h5><ul>${roles.map((s) => `<li>${s.status === "error" ? '<span class="badge error">error</span>' : ""}${esc(s.name)}
+        <div class="meta">${s.call ? callLine(s.call) : ""}${s.parsed === false ? " · reply wasn't structured" : ""}${s.error ? esc(String(s.error)) : ""}</div>
+        ${s.data && ["mirror", "critic", "evidence", "decision", "training"].includes(s.stage) ? `<details><summary>${esc(s.name)} output</summary>${jsonBlock(s.data)}</details>` : ""}</li>`).join("")}</ul></div>`);
+    }
+    if (t.separation) parts.push(`<p class="meta" style="margin:0">${esc(t.separation)}</p>`);
+    let html = `<details class="trace"><summary>${summary}</summary><div class="tbody">${parts.join("")}</div></details>`;
+    const props = t.proposals || [];
+    if (props.length) {
+      html += `<div class="props">${props.map((pr, i) => propHTML(pr, mi, i)).join("")}</div>`;
+    }
+    return html;
+  }
+  function propHTML(pr, mi, i) {
+    const st = pr.state || "pending";
+    const lbl = st === "approved" ? "Saved to memory" : st === "rejected" ? "Dismissed — not saved" : "Proposed memory — not saved";
+    return `<div class="prop ${st}" data-mi="${mi}" data-pi="${i}">
+      <span class="lbl">${lbl}</span><p>${esc(pr.text)}</p>${pr.why && st === "pending" ? `<small>${esc(pr.why)}</small>` : ""}
+      ${st === "pending" ? `<div class="actions">
+        <button class="chip" type="button" data-pact="approve">Save to memory</button>
+        <button class="chip" type="button" data-pact="edit">Edit</button>
+        <button class="chip" type="button" data-pact="reject">Dismiss</button></div>` : ""}
+      ${pr.note ? `<small>${esc(pr.note)}</small>` : ""}</div>`;
+  }
+  $("log").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-pact]"); if (!b) return;
+    const card = b.closest(".prop"), mi = +card.dataset.mi, pi = +card.dataset.pi;
+    const m = msgs[mi]; if (!m || !m.trace) return;
+    const pr = m.trace.proposals[pi];
+    if (b.dataset.pact === "edit") {
+      const p = card.querySelector("p");
+      if (p) { p.outerHTML = `<textarea aria-label="Edit memory">${esc(pr.text)}</textarea>`; b.textContent = "Editing"; b.disabled = true; }
+      return;
+    }
+    const ta = card.querySelector("textarea");
+    const text = ta ? ta.value.trim() : pr.text;
+    card.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+    try {
+      await api("/reason/memory", { method: "POST", body: { action: b.dataset.pact, id: pr.id, text } });
+      pr.state = b.dataset.pact === "approve" ? "approved" : "rejected";
+      if (pr.state === "approved") pr.text = text;
+      pr.note = "";
+    } catch (err) {
+      pr.note = /no such proposal/.test(err.message) ? "This proposal was already handled in Settings → Reasoner." : "Not saved: " + err.message;
+      if (/no such proposal/.test(err.message)) pr.state = "rejected";
+    }
+    store.set("vx.msgs", msgs);
+    card.outerHTML = propHTML(pr, mi, pi);
+  });
   function render() {
     const log = $("log");
     log.innerHTML = "";
@@ -743,7 +943,7 @@ button { cursor: pointer; }
         d.className = "divider"; d.textContent = "Context starts here";
         log.appendChild(d);
       }
-      log.appendChild(bubble(m.role, m.content, i < start ? "out" : ""));
+      log.appendChild(bubble(m.role, m.content, i < start ? "out" : "", m.trace || null, i));
     });
     scrollEnd();
   }
@@ -773,7 +973,7 @@ button { cursor: pointer; }
     if (cfg.token) h["X-Console-Token"] = cfg.token;
     return h;
   }
-  async function request(onText) {
+  async function request(onText, onEvent = () => {}) {
     const start = contextWindow().start;
     const payload = msgs.slice(start).map(({ role, content }) => ({ role, content }));
     if (cfg.system) payload.unshift({ role: "system", content: cfg.system });
@@ -806,13 +1006,18 @@ button { cursor: pointer; }
           if (line === "[DONE]") return text;
           let obj = null;
           try { obj = JSON.parse(line); } catch {}
+          if (obj && obj.vx_event) { onEvent(obj.vx_event); continue; }
           if (obj && obj.error && !text) throw new Error(typeof obj.error === "string" ? obj.error : obj.error.message);
           const piece = pick(obj); if (piece) { text += piece; onText(text); }
         }
       }
       return text;
     }
-    if (type.includes("json")) { const t = pick(await res.json()); onText(t); return t; }
+    if (type.includes("json")) {
+      const j = await res.json();
+      if (j && j.vireax_trace) onEvent(Object.assign({ stage: "done", status: "done" }, j.vireax_trace));
+      const t = pick(j); onText(t); return t;
+    }
     const t = await res.text(); onText(t); return t;
   }
 
@@ -831,6 +1036,16 @@ button { cursor: pointer; }
     body.classList.add("cursor");
     $("log").appendChild(el); scrollEnd();
     setBusy(true); setStatus("busy", "Thinking");
+    const reasoning = isReason();
+    const stages = {}; let final = null, liveEl = null;
+    if (reasoning) { liveEl = document.createElement("div"); el.insertBefore(liveEl, body); }
+    const onEvent = (ev) => {
+      if (ev.stage === "done") { final = ev; return; }
+      stages[ev.stage] = ev;
+      if (liveEl) liveEl.innerHTML = liveHTML(stages);
+      if (ev.status === "running") setStatus("busy", ev.name);
+      scrollEnd();
+    };
     let pending = false, latest = "";
     const paint = (t) => {
       latest = t;
@@ -839,14 +1054,21 @@ button { cursor: pointer; }
     };
     const t0 = performance.now();
     try {
-      const reply = await request(paint);
-      msgs.push({ role: "assistant", content: reply || "(empty reply)" });
+      const reply = await request(paint, onEvent);
+      const entry = { role: "assistant", content: reply || "(empty reply)" };
+      if (final) {
+        const { stage, status, ...rest } = final;
+        entry.trace = Object.assign(rest, { stages: Object.keys(stages).length ? Object.values(stages) : rest.stages || [] });
+        entry.trace.proposals = (entry.trace.proposals || []).map((p) => Object.assign({ state: "pending" }, p));
+      }
+      msgs.push(entry);
       store.set("vx.msgs", msgs);
       setStatus("ok", `Online · ${((performance.now() - t0) / 1000).toFixed(1)}s`);
       setTimeout(() => { loadUsage(); loadConfig(); }, 300);
       render();
     } catch (err) {
       const aborted = err.name === "AbortError";
+      if (liveEl) liveEl.remove();
       if (aborted && latest) {
         msgs.push({ role: "assistant", content: latest + "\n\n*(stopped)*" });
         store.set("vx.msgs", msgs);
@@ -923,7 +1145,7 @@ button { cursor: pointer; }
       renderSpending(false);
     }
     const dl = $("modelList");
-    dl.innerHTML = `<option value="vireax">VIREÁX</option>` + prices.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
+    dl.innerHTML = `<option value="vireax">VIREÁX</option><option value="vireax-reason">VIREÁX reasoning protocol</option>` + prices.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`).join("");
   }
   const money = (v) => v == null ? "–" : v >= 100 ? "$" + v.toFixed(0) : v >= 0.1 ? "$" + v.toFixed(2) : v > 0 ? "$" + v.toFixed(v < 0.01 ? 4 : 3) : "$0.00";
   function spendOf(period, p) {
@@ -1086,8 +1308,9 @@ button { cursor: pointer; }
   let liveTimer = null;
   function showTab(name) {
     document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
-    ["chat", "providers", "spending"].forEach((t) => { $("tab-" + t).hidden = t !== name; });
+    ["chat", "providers", "spending", "reasoner"].forEach((t) => { $("tab-" + t).hidden = t !== name; });
     if (name === "providers") renderProviders();
+    if (name === "reasoner") loadReasoner();
     if (name === "spending") renderSpending(true);
     try { sessionStorage.setItem("vx.tab", name); } catch {}
   }
@@ -1153,6 +1376,134 @@ button { cursor: pointer; }
       out.textContent = res.ok ? `OK · ${t.model} answered in ${ms} ms` : `HTTP ${res.status}${msg ? " · " + msg : ""}`;
     } catch (e) {
       out.textContent = "No response: " + (e.message || e);
+    }
+  };
+
+  // ---- reasoner settings, memory, benchmarks ----
+  let rcfg = null;
+  async function loadReasoner() {
+    try {
+      const [c, m, b] = await Promise.all([api("/reason/config"), api("/reason/memory"), api("/reason/bench")]);
+      rcfg = c; renderReasonerCfg(); renderMemory(m); renderBench(b.benchmarks);
+      $("rOut").textContent = "";
+    } catch (err) { $("rOut").textContent = err.message; }
+  }
+  function renderReasonerCfg() {
+    const s = rcfg.settings;
+    $("rModel").value = s.model || "";
+    $("rModelHint").textContent = s.model ? "" : `Automatic: ${rcfg.default_model}${rcfg.default_model === "vireax" ? " (no provider key stored, so calls go to VIREÁX)" : ""}`;
+    $("rFull").checked = !!s.always_full;
+    const label = { intake: "Intake", mirror: "Mirror", critic: "Critic", evidence: "Evidence", decision: "Decision", training: "Training", synthesis: "Synthesis" };
+    $("rRoles").innerHTML = rcfg.roles.map((r) => `<div class="field"><label for="rr-${r}">${label[r] || r}</label>
+      <input id="rr-${r}" data-role="${r}" type="text" list="modelList" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="same as above" value="${esc(s.roles[r] || "")}"></div>`).join("");
+  }
+  $("rSave").onclick = async () => {
+    const roles = {};
+    $("rRoles").querySelectorAll("input[data-role]").forEach((i) => { roles[i.dataset.role] = i.value.trim(); });
+    try {
+      const r = await api("/reason/config", { method: "POST", body: { model: $("rModel").value.trim(), always_full: $("rFull").checked, roles } });
+      rcfg = Object.assign(rcfg, r); renderReasonerCfg(); flash("Reasoner saved");
+    } catch (err) { $("rOut").textContent = err.message; }
+  };
+  $("rUse").onclick = () => {
+    cfg.model = "vireax-reason"; store.set("vx.cfg", cfg); $("sModel").value = cfg.model;
+    flash("Chat model: vireax-reason");
+  };
+  const when = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  function renderMemory(m) {
+    $("mPending").innerHTML = m.pending.map((p) => `<li class="pending" data-id="${esc(p.id)}">
+      <span class="meta" style="font:11px var(--mono);color:var(--accent);text-transform:uppercase;letter-spacing:.06em">Proposed · not saved</span>
+      <span data-text>${esc(p.text)}</span>${p.why ? `<small class="hint">${esc(p.why)}</small>` : ""}
+      <div class="actions"><button class="chip" type="button" data-mact="approve">Save</button><button class="chip" type="button" data-mact="edit">Edit</button><button class="chip" type="button" data-mact="reject">Dismiss</button></div></li>`).join("");
+    $("mList").innerHTML = m.approved.length ? m.approved.map((a) => `<li data-id="${esc(a.id)}">
+      <span data-text>${esc(a.text)}</span><small class="hint">Approved ${when(a.approved_at || a.at)}${a.edited_at ? " · edited " + when(a.edited_at) : ""}</small>
+      <div class="actions"><button class="chip" type="button" data-mact="edit">Edit</button><button class="chip" type="button" data-mact="delete">Delete</button></div></li>`).join("")
+      : `<li class="hint">No approved memory yet.</li>`;
+  }
+  async function memAct(body) {
+    try { renderMemory(await api("/reason/memory", { method: "POST", body })); $("mOut").textContent = ""; return true; }
+    catch (err) { $("mOut").textContent = err.message; return false; }
+  }
+  ["mPending", "mList"].forEach((id) => $(id).addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-mact]"); if (!b) return;
+    const li = b.closest("li"), mid = li.dataset.id, act = b.dataset.mact;
+    if (act === "edit") {
+      const sp = li.querySelector("[data-text]");
+      sp.outerHTML = `<textarea data-edit aria-label="Edit memory">${esc(sp.textContent)}</textarea>`;
+      b.textContent = li.classList.contains("pending") ? "Editing" : "Save edit";
+      b.dataset.mact = li.classList.contains("pending") ? "noop" : "save-edit";
+      return;
+    }
+    if (act === "noop") return;
+    const ta = li.querySelector("[data-edit]");
+    if (act === "save-edit") { if (await memAct({ action: "edit", id: mid, text: ta.value })) flash("Memory updated"); return; }
+    if (await memAct({ action: act, id: mid, text: ta ? ta.value : undefined })) flash(act === "approve" ? "Saved to memory" : act === "delete" ? "Memory deleted" : "Dismissed");
+  }));
+  $("mAdd").onclick = async () => { const t = $("mNew").value.trim(); if (!t) return; if (await memAct({ action: "add", text: t })) { $("mNew").value = ""; flash("Saved to memory"); } };
+  $("mClear").onclick = () => { $("mConfirm").hidden = false; };
+  $("mClearNo").onclick = () => { $("mConfirm").hidden = true; };
+  $("mClearYes").onclick = async () => { $("mConfirm").hidden = true; if (await memAct({ action: "clear" })) flash("All memory deleted"); };
+  $("mExport").onclick = async () => {
+    try {
+      const r = await fetch("/reason/export", { headers: { "X-Console-Token": cfg.token || "" }, cache: "no-store" });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a"); a.href = url; a.download = "vireax-memory.json"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (err) { $("mOut").textContent = "Export failed: " + err.message; }
+  };
+  const pctS = (v) => v == null ? "–" : Math.round(v * 100) + "%";
+  function statBox(lbl, mt) {
+    return `<div><span class="lbl">${lbl}</span>${mt ? `<b>${mt.brier.toFixed(3)}</b><small>Brier · ${pctS(mt.accuracy)} right · n=${mt.n}</small><small>conf ${pctS(mt.mean_confidence)} vs hit ${pctS(mt.hit_rate)}</small>` : `<b>–</b><small>not enough resolved yet</small>`}</div>`;
+  }
+  function renderBench(list) {
+    $("bList").innerHTML = list.length ? list.map((b) => {
+      const st = b.stats, open = b.records.filter((r) => r.outcome === null);
+      return `<div class="bcard" data-id="${esc(b.id)}">
+        <h3>${esc(b.name)}</h3>
+        <ol class="crit">${b.criteria.map((c) => `<li>${esc(c)}</li>`).join("")}</ol>
+        <div class="stats">${statBox("Baseline " + st.baseline_progress, st.baseline)}${statBox("Latest", st.current)}</div>
+        ${st.change ? `<span class="verdict ${st.change.verdict.replace(/ /g, "-")}">${esc(st.change.verdict)} · Brier ${st.change.brier_improvement >= 0 ? "−" : "+"}${Math.abs(st.change.brier_improvement).toFixed(3)} (lower is better)</span>` : ""}
+        ${st.calibration.length ? `<div class="meta" style="font:11.5px/1.4 var(--mono);color:var(--muted)">Calibration: ${st.calibration.map((c) => `${c.range}: said ${pctS(c.mean_confidence)}, hit ${pctS(c.hit_rate)} (n=${c.n})`).join(" · ")}</div>` : ""}
+        <details><summary class="meta" style="font:12.5px var(--mono);color:var(--muted)">Log a prediction</summary>
+          <div style="display:grid;gap:8px;margin-top:8px">
+            <div class="field"><label>Item</label><input data-f="item" type="text" placeholder="What is being predicted"></div>
+            <div class="field"><label>Prediction</label><input data-f="prediction" type="text" placeholder="What you expect"></div>
+            <div class="row2"><div class="field"><label>Confidence %</label><input data-f="confidence" type="number" inputmode="numeric" min="0" max="100" placeholder="70"></div>
+            <div class="field"><label>Outcome</label><select data-f="outcome"><option value="">Not known yet</option><option value="1">Came true</option><option value="0">Didn't</option></select></div></div>
+            <div class="sheet-actions"><button class="btn primary" type="button" data-bact="record">Log</button></div>
+          </div></details>
+        ${open.length ? `<ul class="recs">${open.map((r) => `<li data-r="${esc(r.id)}"><span>${esc(r.item)} — ${esc(r.prediction)} <b>${pctS(r.confidence)}</b></span>
+          <div class="actions"><button class="chip" type="button" data-bact="true">Came true</button><button class="chip" type="button" data-bact="false">Didn't</button></div></li>`).join("")}</ul>` : ""}
+        <div class="sheet-actions"><button class="btn danger" type="button" data-bact="delete">Delete benchmark</button></div>
+      </div>`;
+    }).join("") : `<p class="hint">No benchmarks yet.</p>`;
+  }
+  async function benchAct(body) {
+    try { renderBench((await api("/reason/bench", { method: "POST", body })).benchmarks); $("bOut").textContent = ""; return true; }
+    catch (err) { $("bOut").textContent = err.message; return false; }
+  }
+  $("bList").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-bact]"); if (!b) return;
+    const card = b.closest(".bcard"), id = card.dataset.id, act = b.dataset.bact;
+    if (act === "delete") {
+      if (b.dataset.armed) { if (await benchAct({ action: "delete", id })) flash("Benchmark deleted"); return; }
+      b.dataset.armed = "1"; b.textContent = "Tap again to delete"; setTimeout(() => { delete b.dataset.armed; b.textContent = "Delete benchmark"; }, 3000); return;
+    }
+    if (act === "record") {
+      const f = (k) => card.querySelector(`[data-f="${k}"]`).value;
+      const conf = parseFloat(f("confidence"));
+      if (isNaN(conf)) { $("bOut").textContent = "Enter a confidence between 0 and 100."; return; }
+      if (await benchAct({ action: "record", id, item: f("item"), prediction: f("prediction"), confidence: conf / 100, outcome: f("outcome") === "" ? null : f("outcome") === "1" })) flash("Logged");
+      return;
+    }
+    const rid = b.closest("[data-r]").dataset.r;
+    if (await benchAct({ action: "resolve", id, record: rid, outcome: act === "true" })) flash("Outcome recorded");
+  });
+  $("bCreate").onclick = async () => {
+    const criteria = $("bCrit").value.split("\n").map((x) => x.trim()).filter(Boolean);
+    if (await benchAct({ action: "create", name: $("bName").value.trim(), criteria, baseline_n: parseInt($("bN").value, 10) || 10 })) {
+      $("bName").value = ""; $("bCrit").value = ""; flash("Benchmark created");
     }
   };
 
@@ -1336,7 +1687,8 @@ button { cursor: pointer; }
     const em = effective(), [, ehi] = costRange(em, pv.inTok, pv.outMax), room = headroom(em.p, ehi);
     const note = (pv.text ? "" : "Message box is empty, so this is the cost of the context alone. ")
       + (pv.dropped ? `${pv.dropped} older message${pv.dropped === 1 ? "" : "s"} won't be sent (outside the context limit). ` : "")
-      + (chatPriced() ? `Chat model is ${em.name}, so that price applies. ` : "Chatting with VIREÁX: tap a model below to estimate as. ")
+      + (isReason() ? "Reasoning protocol: up to 7 calls per message (intake, up to 5 roles, synthesis), each checked against your limits before it's sent. This estimate is for one call; tap a model below to estimate as. "
+        : chatPriced() ? `Chat model is ${em.name}, so that price applies. ` : "Chatting with VIREÁX: tap a model below to estimate as. ")
       + (room.left != null ? `Headroom: ${money(room.left)} before the ${room.why}${ehi > room.left ? " — this request would be refused." : "."}` : "");
     $("cNote").textContent = note; $("cNote").hidden = !note;
     const groups = [...new Set(prices.map((m) => m.p))];
