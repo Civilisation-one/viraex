@@ -148,6 +148,21 @@ class RequestTest(unittest.TestCase):
         v = reasoner.verify_event(result)
         self.assertEqual(v["data"]["unchecked_claims"], ["n"])
 
+    def test_module_checks_in_trace(self):
+        result = {"run_id": "r", "calls": [], "objection_ledger": [], "cost_usd": {"charged": 0},
+                  "verification": {"level": "includes-module-computation", "calculations": [], "not_verified": [],
+                                   "module_checks": [{"tool": "geometry.curvature", "purpose": "K?", "claimed": "0.5",
+                                                      "status": "completed", "module_id": "geometry-simulation",
+                                                      "call_ref": "mcall_1", "module_provenance": {"version": "0.1.0", "commit": "161b0ef790dba91e"},
+                                                      "result": {"gaussian_curvature": 0.25}, "error": None},
+                                                     {"tool": "shell.exec", "status": "refused", "error": "unknown tool"}]}}
+        t = reasoner.trace_from(result, [], [])
+        self.assertEqual(t["module_checks"][0]["result"], {"gaussian_curvature": 0.25})
+        self.assertEqual(t["module_checks"][0]["module_commit"], "161b0ef790db")
+        self.assertEqual(t["module_checks"][1]["status"], "refused")
+        self.assertEqual(reasoner.verify_event(result)["data"]["module_checks"][0]["call_ref"], "mcall_1")
+        self.assertEqual(reasoner.stage_event({"type": "stage", "stage": "modules", "status": "done"})["name"], "Module checks")
+
     def test_settings_validation(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:

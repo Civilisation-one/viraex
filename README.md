@@ -74,7 +74,7 @@ Model `vireax-reason` runs the VIREÁX agent spec ([`vireax_spec.md`](vireax_spe
 phone → Console (this repo) → orchestration :8710 → MKONE router :8700 → Claude / other providers
 ```
 
-The reply's trace shows each routed call with its model, tokens, cost and receipt, the objection ledger, arithmetic recomputed in code, and claims nobody could check. If all roles used one model, the trace says they are separate prompts, not independent minds.
+The reply's trace shows each routed call with its model, tokens, cost and receipt, the objection ledger, arithmetic recomputed in code, **module checks** (for example Geometry Simulation computing a curvature, with the module's version, commit and call receipt), and claims nobody could check. If all roles used one model, the trace says they are separate prompts, not independent minds.
 
 What the Console keeps:
 
