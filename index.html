@@ -886,7 +886,22 @@ button { cursor: pointer; }
         <div class="meta">${esc(v.expression)} = ${v.computed !== undefined ? esc(String(v.computed)) : "–"}${v.claimed != null && v.claimed !== "" ? " · claimed " + esc(String(v.claimed)) : ""}${v.error ? " · " + esc(v.error) : ""}</div></li>`).join("")}
         ${unchecked.map((c) => `<li><span class="badge unresolved">not checked</span>${esc(String(c))}</li>`).join("")}</ul></div>`);
     }
-    const roles = (t.stages || []).filter((s) => s.status !== "running");
+    const mods = t.module_checks || [];
+    if (mods.length) {
+      const brief = (r) => {
+        if (!r || typeof r !== "object") return "";
+        const keys = ["gaussian_curvature", "scalar_curvature", "kretschmann", "rotation_angle", "causal_character", "status",
+          "character", "ds2", "geometry", "loop_integral", "phase_mod_2pi", "winding_number", "invariant_max_drift"];
+        return keys.filter((k) => r[k] !== undefined && r[k] !== null)
+          .map((k) => `${k} = ${typeof r[k] === "number" ? (+r[k].toPrecision(10)) : esc(String(r[k]))}`).join(" · ");
+      };
+      const label = { completed: "match", refused: "error", failed: "error", timed_out: "error", approval_required: "unresolved" };
+      parts.push(`<div><h5>Module checks</h5><ul>${mods.map((m) => `<li><span class="badge ${label[m.status] || "unresolved"}">${esc(String(m.status).replace("_", " "))}</span>${esc(String(m.purpose || m.tool))}
+        <div class="meta">${esc(String(m.tool))}${m.module_version ? ` · ${esc(m.module_id)} ${esc(m.module_version)}${m.module_commit ? " @" + esc(m.module_commit) : ""}` : ""}${m.claimed != null && m.claimed !== "" ? " · claimed " + esc(String(m.claimed)) : ""}</div>
+        ${m.status === "completed" ? `<div class="meta">${brief(m.result)}</div>` : `<div class="meta">${esc(String(m.error || "not run"))}</div>`}
+        ${m.call_ref ? `<div class="meta">receipt ${esc(String(m.call_ref))}</div>` : ""}</li>`).join("")}</ul></div>`);
+    }
+    const roles = (t.stages || []).filter((s) => s.status !== "running" && s.stage !== "modules");
     if (roles.length) {
       parts.push(`<div><h5>Calls</h5><ul>${roles.map((s) => `<li>${s.status === "error" ? '<span class="badge error">error</span>' : ""}${esc(s.name)}
         <div class="meta">${s.call ? callLine(s.call) : ""}${s.parsed === false ? " · reply wasn't structured" : ""}${s.error ? esc(String(s.error)) : ""}</div>

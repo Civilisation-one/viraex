@@ -26,7 +26,8 @@ from pathlib import Path
 MODEL_ID = "vireax-reason"
 STAGES = ["intake", "mirror", "critic", "evidence", "decision", "training", "synthesis", "answer"]
 NAMES = {"intake": "Intake", "mirror": "Mirror", "critic": "Critic", "evidence": "Evidence", "decision": "Decision",
-         "training": "Training", "synthesis": "Synthesis", "answer": "Answer", "verify": "Verification"}
+         "training": "Training", "synthesis": "Synthesis", "answer": "Answer", "verify": "Verification",
+         "modules": "Module checks"}
 DATA_CLASSES = ["public", "internal", "personal", "restricted"]
 ORCH_SCHEMA = "c1.orchestration.vireax.v1"
 
@@ -425,7 +426,21 @@ def verify_event(result):
     v = result.get("verification") or {}
     return {"stage": "verify", "name": "Verification", "status": "done",
             "data": {"calculations": as_list(v.get("calculations")), "unchecked_claims": as_list(v.get("not_verified")),
-                     "level": v.get("level")}}
+                     "module_checks": module_checks(result), "level": v.get("level")}}
+
+
+def module_checks(result):
+    """Module checks run by the intelligence layer's gateway, trimmed for the phone."""
+    out = []
+    for m in as_list((result.get("verification") or {}).get("module_checks")):
+        if not isinstance(m, dict):
+            continue
+        prov = m.get("module_provenance") or {}
+        out.append({"tool": m.get("tool"), "purpose": m.get("purpose"), "claimed": m.get("claimed"),
+                    "status": m.get("status"), "module_id": m.get("module_id"), "call_ref": m.get("call_ref"),
+                    "module_version": prov.get("version"), "module_commit": (prov.get("commit") or "")[:12] or None,
+                    "result": m.get("result"), "error": m.get("error")})
+    return out
 
 
 def trace_from(result, proposals, notes):
@@ -440,6 +455,7 @@ def trace_from(result, proposals, notes):
                     "status": l.get("status"), "reason": l.get("reason"), "test": l.get("test")}
                    for l in as_list(result.get("objection_ledger")) if isinstance(l, dict)],
         "verification": as_list((result.get("verification") or {}).get("calculations")),
+        "module_checks": module_checks(result),
         "proposals": proposals,
         "calls": calls,
         "cost": round(float((result.get("cost_usd") or {}).get("charged") or 0), 6),
