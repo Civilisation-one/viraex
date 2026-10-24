@@ -71,6 +71,8 @@ class Store:
         s.setdefault("run_budget_usd", 0.5)
         s.setdefault("run_timeout_s", 180)
         s.setdefault("memory_in_chat", True)   # send approved memory with plain VIREÁX chats
+        s.setdefault("tools_enabled", True)    # VIREÁX may run commands (changes need approval)
+        s.setdefault("tool_roots", [])         # project folders; empty = the defaults in tools.py
         d.setdefault("memory", [])
         d.setdefault("proposals", [])
         d.setdefault("benchmarks", [])
@@ -93,6 +95,18 @@ class Store:
                 s["always_full"] = bool(patch["always_full"])
             if "memory_in_chat" in patch:
                 s["memory_in_chat"] = bool(patch["memory_in_chat"])
+            if "tools_enabled" in patch:
+                s["tools_enabled"] = bool(patch["tools_enabled"])
+            if "tool_roots" in patch:
+                roots = patch["tool_roots"]
+                if isinstance(roots, str):
+                    roots = roots.splitlines()
+                if not isinstance(roots, list) or len(roots) > 20:
+                    raise ValueError("project folders must be a list of up to 20 paths")
+                bad = [r for r in roots if str(r).strip() and not os.path.isdir(os.path.expanduser(str(r).strip()))]
+                if bad:
+                    raise ValueError("not a folder on this computer: " + ", ".join(map(str, bad)))
+                s["tool_roots"] = [str(r).strip() for r in roots if str(r).strip()]
             if "data_class" in patch:
                 if patch["data_class"] not in DATA_CLASSES:
                     raise ValueError("data class must be one of " + ", ".join(DATA_CLASSES))
