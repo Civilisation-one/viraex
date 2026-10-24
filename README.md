@@ -10,6 +10,7 @@ It runs on the machine that hosts VIREÁX and is reached from the phone over Tai
 - **Talk to providers directly.** Anthropic, OpenAI, Google Gemini, Mistral, xAI and DeepSeek, using keys stored on the server. Model `vireax` goes to VIREÁX; a provider's model goes straight to that provider when its key is saved.
 - **Token counter** for all providers: input, output, cached tokens, requests and cost, read from each provider's own usage reports.
 - **Request cost calculator.** Tap the message box to see the estimated tokens and cost before sending, across 14 models.
+- **Persistent memory.** Items you approve are kept on the server and sent with every VIREÁX chat, so it remembers you across sessions and devices. Type `/remember …` in the chat box to save something, and view, edit or delete items under Settings → Reasoner. Direct provider chats never get it; switch it off for VIREÁX chats there too.
 - **Reasoning protocol.** Chat with model `vireax-reason` to run the VIREÁX agent spec through the Civilisation.One intelligence layer: routed calls with receipts, calculations recomputed in code, an objection ledger, and memory that is only saved when you approve it. See [Reasoning protocol](#reasoning-protocol).
 - **Live spending control.** Daily and monthly budgets per provider and overall, a per-request cap, an on/off switch per provider and one switch to stop all spending. Requests that would go over a limit are refused before they are sent.
 

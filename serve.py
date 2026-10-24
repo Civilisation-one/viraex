@@ -733,7 +733,12 @@ class Handler(BaseHTTPRequestHandler):
         if reason:
             return self._json(429, {"error": reason})
         if not direct:   # VIREÁX, or a provider model with no key stored here
-            return self._proxy_upstream("POST", body, req)
+            n = 0
+            if REASON_STORE.settings().get("memory_in_chat", True) and isinstance(req.get("messages"), list):
+                req, n = reasoner.with_memory(req, REASON_STORE.approved_memory())
+                if n:
+                    body = json.dumps(req, ensure_ascii=False).encode()
+            return self._proxy_upstream("POST", body, req, {"X-VX-Memory": str(n)})
 
         url, out_body, headers = provider_request(provider, req, max_out)
         meter = Meter(req, provider)
@@ -902,7 +907,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def _proxy_upstream(self, method, body, req_json):
+    def _proxy_upstream(self, method, body, req_json, extra_headers=None):
         target = UPSTREAM + self.path[len("/api"):]
         headers = {"Content-Type": self.headers.get("Content-Type", "application/json"),
                    "Accept": self.headers.get("Accept", "*/*")}
@@ -929,6 +934,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header(k, v)
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Accel-Buffering", "no")
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             if "event-stream" in ctype or "ndjson" in ctype or "jsonl" in ctype:
                 for line in resp:
