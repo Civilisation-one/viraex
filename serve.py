@@ -59,6 +59,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import reasoner
+import tools
 
 # Windows: console/log output may default to a legacy code page that can't print "Á" or "→".
 for _stream in (sys.stdout, sys.stderr):
@@ -572,6 +573,17 @@ HOP_BY_HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer",
 
 
 # ---------------------------------------------------------------- local Ollama upstream
+PENDING = tools.Pending()
+
+
+def tool_roots():
+    return tools.clean_roots(REASON_STORE.settings().get("tool_roots") or tools.default_roots())
+
+
+def _shown(cmd):
+    c = " ".join(str(cmd).split()).replace("`", "'")
+    return c if len(c) <= 160 else c[:157] + "…"
+
 _ollama_state = {"is": None, "checked": 0.0}
 
 
@@ -694,6 +706,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authed():
                 return self._deny()
             return self._json(200, {"settings": REASON_STORE.settings(), "roles": reasoner.STAGES,
+                                    "tool_roots": tool_roots(), "tool_shell": tools.SHELL_NAME,
                                     "data_classes": reasoner.DATA_CLASSES,
                                     "orchestration": {"url": ORCH.url or None, "configured": ORCH.configured,
                                                       "health": ORCH.health()}})
@@ -778,6 +791,9 @@ class Handler(BaseHTTPRequestHandler):
 
     # -- chat gateway
     def _gateway(self):
+        act = re.match(r"^/api/(?:v1/)?actions/([A-Za-z0-9_]+)$", self.path.split("?")[0])
+        if act:
+            return self._resolve_action(act.group(1))
         body = self._body()
         try:
             req = json.loads(body) if body else {}
@@ -802,6 +818,10 @@ class Handler(BaseHTTPRequestHandler):
                 if n:
                     body = json.dumps(req, ensure_ascii=False).encode()
             if upstream_is_ollama():
+                st = REASON_STORE.settings()
+                roots = tool_roots() if st.get("tools_enabled", True) else []
+                if roots:
+                    return self._ollama_agent(req, roots, {"X-VX-Memory": str(n)})
                 return self._ollama_chat(req, {"X-VX-Memory": str(n)})
             return self._proxy_upstream("POST", body, req, {"X-VX-Memory": str(n)})
 
@@ -971,6 +991,172 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    # -- VIREÁX with the run_command tool (local Ollama)
+    def _ollama_agent(self, req, roots, extra_headers):
+        body = ollama_body(req, True)
+        msgs = body["messages"]
+        extra = tools.system_text(roots)
+        if msgs and msgs[0].get("role") == "system":
+            msgs[0]["content"] = (msgs[0]["content"] or "").rstrip() + "\n\n" + extra
+        else:
+            msgs.insert(0, {"role": "system", "content": extra})
+        state = {"model": body["model"], "messages": msgs, "options": body.get("options"), "roots": roots}
+        self._sse_open(extra_headers)
+        self._agent_loop(state)
+
+    def _resolve_action(self, aid):
+        try:
+            data = json.loads(self._body() or b"{}")
+        except Exception:
+            data = {}
+        decision = data.get("decision")
+        if decision not in ("run", "deny"):
+            return self._json(400, {"error": "decision must be run or deny"})
+        state = PENDING.take(aid)
+        if not state:
+            return self._json(404, {"error": "This action expired or was already handled. Ask VIREÁX again."})
+        call = state.pop("call")
+        self._sse_open({})
+        if decision == "run":
+            res = tools.run(call["command"], call["cwd"])
+            sys.stderr.write(f"approved command (exit {res['exit']}): {call['command']!r} in {call['cwd']}\n")
+            self._sse_text(f"`▸ {_shown(call['command'])}` · approved · exit {res['exit']}\n\n")
+            state["messages"].append({"role": "tool", "tool_name": "run_command",
+                                      "content": tools.tool_message(call["command"], res)})
+        else:
+            self._sse_text(f"`▸ {_shown(call['command'])}` · declined\n\n")
+            state["messages"].append({"role": "tool", "tool_name": "run_command",
+                                      "content": "The user declined to run this command. Don't run it another way; "
+                                                 "say what you would have needed it for, or continue without it."})
+        self._agent_loop(state)
+
+    def _sse_open(self, extra_headers):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Accel-Buffering", "no")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+
+    def _sse_obj(self, obj):
+        self.wfile.write(f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode())
+        self.wfile.flush()
+
+    def _sse_text(self, txt):
+        self._sse_obj({"choices": [{"delta": {"content": txt}}]})
+
+    def _agent_loop(self, state):
+        """Model turns with the tool until the model answers, a change needs approval, or MAX_STEPS."""
+        msgs, roots, model = state["messages"], state["roots"], state["model"]
+        use_tools, inp_total, out_total = not state.get("no_tools"), 0, 0
+        try:
+            for step in range(tools.MAX_STEPS):
+                body = {"model": model, "messages": msgs, "stream": True, "think": OLLAMA_THINK,
+                        "keep_alive": OLLAMA_KEEP_ALIVE}
+                if use_tools:
+                    body["tools"] = [tools.TOOL_SPEC]
+                if state.get("options"):
+                    body["options"] = state["options"]
+                r = urllib.request.Request(UPSTREAM + "/api/chat", data=json.dumps(body).encode(),
+                                           headers={"Content-Type": "application/json"}, method="POST")
+                try:
+                    resp = urllib.request.urlopen(r, timeout=600)
+                except urllib.error.HTTPError as e:
+                    detail = e.read()[:600].decode("utf-8", "replace")
+                    try:
+                        detail = json.loads(detail).get("error") or detail
+                    except Exception:
+                        pass
+                    if use_tools and "tool" in str(detail).lower():
+                        use_tools, state["no_tools"] = False, True
+                        self._sse_text(f"*({model} can't use tools in Ollama, so it can't run commands. "
+                                       "Answering without them.)*\n\n")
+                        continue
+                    return self._sse_obj({"error": f"Ollama returned HTTP {e.code}: {detail}"})
+                except Exception as e:
+                    return self._sse_obj({"error": f"VIREÁX (Ollama) isn't answering at {UPSTREAM}: {e}"})
+                text, calls = "", []
+                with resp:
+                    for line in resp:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            obj = json.loads(line)
+                        except Exception:
+                            continue
+                        if obj.get("error"):
+                            return self._sse_obj({"error": obj["error"]})
+                        m = obj.get("message") or {}
+                        if m.get("content"):
+                            text += m["content"]
+                            self._sse_text(m["content"])
+                        if m.get("tool_calls"):
+                            calls += m["tool_calls"]
+                        if obj.get("done"):
+                            u = usage_of(obj)
+                            if u:
+                                inp_total, out_total = inp_total + u[0], out_total + u[1]
+                            break
+                turn = {"role": "assistant", "content": text}
+                if calls:
+                    turn["tool_calls"] = calls
+                msgs.append(turn)
+                if not calls:
+                    return
+                if text and not text.endswith("\n"):
+                    self._sse_text("\n\n")
+                for call in calls:
+                    fn = call.get("function") or {}
+                    args = fn.get("arguments") or {}
+                    if isinstance(args, str):
+                        try:
+                            args = json.loads(args)
+                        except Exception:
+                            args = {"command": args}
+                    if fn.get("name") != "run_command":
+                        msgs.append({"role": "tool", "tool_name": str(fn.get("name")),
+                                     "content": "Unknown tool. The only tool is run_command."})
+                        continue
+                    cmd = str(args.get("command") or "").strip()
+                    asked = args.get("cwd")
+                    cwd = tools.resolve_cwd(asked, roots)
+                    if cwd is None:
+                        p = os.path.expanduser(str(asked or ""))
+                        if not asked or not os.path.isdir(p):
+                            msgs.append({"role": "tool", "tool_name": "run_command",
+                                         "content": f"No such folder: {asked}. Project folders: {', '.join(roots)}"})
+                            continue
+                    ok, why = tools.classify(cmd, cwd, roots)
+                    if ok:
+                        res = tools.run(cmd, cwd)
+                        self._sse_text(f"`▸ {_shown(cmd)}` · exit {res['exit']}\n\n")
+                        msgs.append({"role": "tool", "tool_name": "run_command",
+                                     "content": tools.tool_message(cmd, res)})
+                        continue
+                    where = cwd or str(Path(os.path.expanduser(str(asked))).resolve())
+                    aid = PENDING.add({"model": model, "messages": msgs, "options": state.get("options"),
+                                       "roots": roots, "no_tools": not use_tools,
+                                       "call": {"command": cmd, "cwd": where}})
+                    self._sse_obj({"vx_action": {"id": aid, "command": cmd, "cwd": where, "why": why,
+                                                 "reason": str(args.get("reason") or "")[:300]}})
+                    return
+            self._sse_text(f"\n\n*(Stopped after {tools.MAX_STEPS} steps. Ask me to continue.)*")
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            try:
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ValueError):
+                pass
+            if inp_total or out_total:
+                try:
+                    LEDGER.add("other", model, inp_total, out_total)
+                except Exception as e:
+                    sys.stderr.write(f"usage ledger error: {e}\n")
 
     def _ollama_chat(self, req, extra_headers):
         """Chat with a local Ollama model through its native API, answered in OpenAI format."""

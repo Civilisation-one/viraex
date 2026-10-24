@@ -485,6 +485,9 @@ button { cursor: pointer; }
 .prop.approved { border-style: solid; border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
 .prop.approved .lbl { color: var(--ok); }
 .prop.rejected { opacity: 0.6; border-color: var(--line); }
+.prop.action pre { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line);
+  font: 13px/1.45 var(--mono); white-space: pre-wrap; word-break: break-word; }
+.prop.action.ran, .prop.action.denied, .prop.action.expired { opacity: 0.7; border-style: solid; border-color: var(--line); }
 .prop.rejected .lbl { color: var(--muted); }
 .hint { margin: 0; color: var(--muted); font-size: 13.5px; }
 .hint code { font: 12.5px var(--mono); background: var(--raised); padding: 1px 5px; border-radius: 4px; }
@@ -710,6 +713,14 @@ button { cursor: pointer; }
       <div class="test-out" id="rOut"></div>
       <div class="sheet-actions"><button class="btn primary" id="rSave" type="button">Save reasoner</button></div>
 
+      <h4>Commands</h4>
+      <p class="hint">VIREÁX can run commands on this computer. Read-only commands inside the project folders run straight away; anything that could change something shows up in the chat with Run and Deny, and runs only when you tap Run.</p>
+      <div class="toggle"><span>Let VIREÁX run commands</span><label class="switch"><input type="checkbox" id="tOn" aria-label="Let VIREÁX run commands"><span></span></label></div>
+      <div class="field"><label for="tRoots">Project folders, one per line</label><textarea id="tRoots" autocapitalize="off" spellcheck="false"></textarea>
+        <small class="hint" id="tHint"></small></div>
+      <div class="test-out" id="tOut"></div>
+      <div class="sheet-actions"><button class="btn" id="tSave" type="button">Save commands</button></div>
+
       <h4>Memory</h4>
       <p class="hint">Only approved items are sent to models. A proposal stays a proposal until you tap Save. Type <code>/remember</code> followed by text in the chat box to save something directly.</p>
       <div class="toggle"><span>Send approved memory with VIREÁX chats</span><label class="switch"><input type="checkbox" id="mChat" aria-label="Send approved memory with VIREÁX chats"><span></span></label></div>
@@ -856,6 +867,8 @@ button { cursor: pointer; }
     const body = el.querySelector(".body");
     if (role === "user") body.textContent = content; else body.innerHTML = md(content);
     if (trace) el.insertAdjacentHTML("beforeend", traceHTML(trace, mi));
+    const act = mi >= 0 && msgs[mi] ? msgs[mi].action : null;
+    if (act) el.insertAdjacentHTML("beforeend", actionHTML(act, mi));
     return el;
   }
 
@@ -953,6 +966,75 @@ button { cursor: pointer; }
     store.set("vx.msgs", msgs);
     card.outerHTML = propHTML(pr, mi, pi);
   });
+
+  // ---- commands VIREÁX wants to run: shown exactly, run only on Run ----
+  function actionHTML(a, mi) {
+    const st = a.state || "pending";
+    const lbl = { pending: "Wants to run · waiting for you", running: "Running…", ran: "Ran", denied: "Declined — not run",
+      expired: "Expired — not run" }[st] || st;
+    return `<div class="prop action ${st}" data-mi="${mi}">
+      <span class="lbl">${lbl}</span>
+      <pre>${esc(a.command)}</pre>
+      <small>in ${esc(a.cwd)}${a.reason ? " · " + esc(a.reason) : ""}</small>
+      ${st === "pending" ? `<small>Needs your approval: ${esc(a.why || "it may change something")}.</small>
+      <div class="actions"><button class="chip" type="button" data-aact="run">Run</button>
+        <button class="chip" type="button" data-aact="deny">Deny</button></div>` : ""}
+      ${a.note ? `<small>${esc(a.note)}</small>` : ""}</div>`;
+  }
+  $("log").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-aact]"); if (!b || busy) return;
+    const mi = +b.closest(".prop").dataset.mi, m = msgs[mi];
+    if (!m || !m.action || m.action.state !== "pending") return;
+    const decision = b.dataset.aact;
+    m.action.state = "running"; render();
+    setBusy(true); setStatus("busy", decision === "run" ? "Running" : "Thinking");
+    const t0 = performance.now();
+    const base = m.content ? m.content.replace(/\s*$/, "") + "\n\n" : "";
+    let next = null, text = "";
+    try {
+      ctrl = new AbortController();
+      const res = await fetch("/api/v1/actions/" + encodeURIComponent(m.action.id), {
+        method: "POST", headers: headers(), signal: ctrl.signal, body: JSON.stringify({ decision }) });
+      if (!res.ok) {
+        let msg = ""; try { msg = (await res.json()).error; } catch {}
+        throw Object.assign(new Error(msg || `HTTP ${res.status}`), { status: res.status });
+      }
+      const reader = res.body.getReader(), dec = new TextDecoder();
+      const bodyEl = () => $("log").querySelectorAll(".msg")[mi];   // render() draws one .msg per entry, in order
+      let buf = "";
+      outer: for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          let line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          if (!line.startsWith("data:")) continue;
+          line = line.slice(5).trim();
+          if (line === "[DONE]") break outer;
+          let obj = null; try { obj = JSON.parse(line); } catch { continue; }
+          if (obj.vx_action) { next = obj.vx_action; continue; }
+          if (obj.error) { text += `\n\n*Error: ${obj.error}*`; continue; }
+          const piece = pick(obj);
+          if (piece) {
+            text += piece;
+            const el = bodyEl(); if (el) { el.querySelector(".body").innerHTML = md(base + text); scrollEnd(); }
+          }
+        }
+      }
+      m.content = base + text;
+      m.action = next ? Object.assign({ state: "pending" }, next) : Object.assign(m.action, { state: decision === "run" ? "ran" : "denied" });
+      setStatus("ok", `Online · ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+    } catch (err) {
+      if (text) m.content = base + text;
+      m.action.state = err.status === 404 ? "expired" : "pending";
+      m.action.note = err.name === "AbortError" ? "Stopped." : err.message;
+      setStatus(err.status === 404 ? "ok" : "bad", err.status === 404 ? "Action expired" : "Unreachable");
+    } finally {
+      store.set("vx.msgs", msgs); setBusy(false); ctrl = null; render();
+      setTimeout(() => { loadUsage(); }, 300);
+    }
+  });
   function render() {
     const log = $("log");
     log.innerHTML = "";
@@ -1007,7 +1089,7 @@ button { cursor: pointer; }
     if (cfg.token) h["X-Console-Token"] = cfg.token;
     return h;
   }
-  async function request(onText, onEvent = () => {}) {
+  async function request(onText, onEvent = () => {}, onAction = () => {}) {
     const start = contextWindow().start;
     // A user turn followed by another user turn never got a reply (failed or stopped send): don't resend it.
     const payload = msgs.slice(start)
@@ -1046,6 +1128,7 @@ button { cursor: pointer; }
           let obj = null;
           try { obj = JSON.parse(line); } catch {}
           if (obj && obj.vx_event) { onEvent(obj.vx_event); continue; }
+          if (obj && obj.vx_action) { onAction(obj.vx_action); continue; }
           if (obj && obj.error && !text) throw new Error(typeof obj.error === "string" ? obj.error : obj.error.message);
           const piece = pick(obj); if (piece) { text += piece; onText(text); }
         }
@@ -1102,8 +1185,10 @@ button { cursor: pointer; }
     };
     const t0 = performance.now();
     try {
-      const reply = await request(paint, onEvent);
-      const entry = { role: "assistant", content: reply || "(empty reply)" };
+      let action = null;
+      const reply = await request(paint, onEvent, (a) => { action = a; });
+      const entry = { role: "assistant", content: reply || (action ? "" : "(empty reply)") };
+      if (action) entry.action = Object.assign({ state: "pending" }, action);
       if (final) {
         const { stage, status, ...rest } = final;
         entry.trace = Object.assign(rest, { stages: Object.keys(stages).length ? Object.values(stages) : rest.stages || [] });
@@ -1447,6 +1532,10 @@ button { cursor: pointer; }
     $("rModel").value = s.model || "";
     $("rFull").checked = !!s.always_full;
     $("mChat").checked = s.memory_in_chat !== false;
+    $("tOn").checked = s.tools_enabled !== false;
+    $("tRoots").value = (rcfg.tool_roots || []).join("\n");
+    $("tHint").textContent = (s.tool_roots || []).length ? `Commands run in ${rcfg.tool_shell || "the shell"}.`
+      : `Using the default folders that exist on this computer. Commands run in ${rcfg.tool_shell || "the shell"}.`;
     $("rClass").value = s.data_class || "internal";
     $("rBudget").value = s.run_budget_usd ?? 0.5;
     $("rTimeout").value = s.run_timeout_s ?? 180;
@@ -1462,6 +1551,13 @@ button { cursor: pointer; }
       : "Approved memory is personal data, so it isn't sent at this class. External models are allowed.";
   }
   $("rClass").addEventListener("change", classHint);
+  $("tSave").onclick = async () => {
+    try {
+      const r = await api("/reason/config", { method: "POST", body: { tools_enabled: $("tOn").checked,
+        tool_roots: $("tRoots").value.split("\n").map((x) => x.trim()).filter(Boolean) } });
+      rcfg = Object.assign(rcfg || {}, r); $("tOut").textContent = ""; await loadReasoner(); flash("Commands saved");
+    } catch (err) { $("tOut").textContent = err.message; }
+  };
   $("mChat").addEventListener("change", async (e) => {
     try {
       const r = await api("/reason/config", { method: "POST", body: { memory_in_chat: e.target.checked } });
