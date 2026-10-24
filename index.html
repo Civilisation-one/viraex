@@ -711,7 +711,9 @@ button { cursor: pointer; }
       <div class="sheet-actions"><button class="btn primary" id="rSave" type="button">Save reasoner</button></div>
 
       <h4>Memory</h4>
-      <p class="hint">Only approved items are sent to models. A proposal stays a proposal until you tap Save.</p>
+      <p class="hint">Only approved items are sent to models. A proposal stays a proposal until you tap Save. Type <code>/remember</code> followed by text in the chat box to save something directly.</p>
+      <div class="toggle"><span>Send approved memory with VIREÁX chats</span><label class="switch"><input type="checkbox" id="mChat" aria-label="Send approved memory with VIREÁX chats"><span></span></label></div>
+      <small class="hint">Applies to chats with VIREÁX (and provider models without a key here, which VIREÁX handles). Direct provider chats never get it. If VIREÁX passes requests on to an external provider, that provider sees the memory too.</small>
       <ul class="mem-list" id="mPending"></ul>
       <ul class="mem-list" id="mList"></ul>
       <div class="field"><label for="mNew">Add a memory yourself</label><textarea id="mNew" placeholder="e.g. I'm deciding whether to open-source the GIR gateway by December"></textarea></div>
@@ -796,7 +798,7 @@ button { cursor: pointer; }
   };
   let cfg = Object.assign({}, DEFAULTS, store.get("vx.cfg", {}));
   let msgs = store.get("vx.msgs", []);          // [{role, content}]
-  let busy = false, ctrl = null;
+  let busy = false, ctrl = null, lastMemory = NaN;
 
   // ---- token estimate & context trimming ----
   // Rough BPE-style estimate: ~4 chars/token for Latin text, ~1 token per CJK char, ~2 chars/token other scripts.
@@ -1007,7 +1009,11 @@ button { cursor: pointer; }
   }
   async function request(onText, onEvent = () => {}) {
     const start = contextWindow().start;
-    const payload = msgs.slice(start).map(({ role, content }) => ({ role, content }));
+    // A user turn followed by another user turn never got a reply (failed or stopped send): don't resend it.
+    const payload = msgs.slice(start)
+      .filter((m, i, a) => !(m.role === "user" && a[i + 1] && a[i + 1].role === "user"))
+      .filter((m) => !(m.role === "assistant" && m.content === "(empty reply)"))
+      .map(({ role, content }) => ({ role, content }));
     if (cfg.system) payload.unshift({ role: "system", content: cfg.system });
     ctrl = new AbortController();
     const res = await fetch(cfg.endpoint, {
@@ -1022,6 +1028,7 @@ button { cursor: pointer; }
       e.status = res.status;
       throw e;
     }
+    lastMemory = parseInt(res.headers.get("x-vx-memory") || "", 10);
     const type = res.headers.get("content-type") || "";
     if (cfg.stream && res.body && (type.includes("event-stream") || type.includes("ndjson") || type.includes("jsonl"))) {
       const reader = res.body.getReader(), dec = new TextDecoder();
@@ -1057,6 +1064,15 @@ button { cursor: pointer; }
     if (busy) { ctrl && ctrl.abort(); return; }
     const text = (retryText ?? $("input").value).trim();
     if (!text) return;
+    const rem = retryText === undefined && text.match(/^\/remember\s+([\s\S]+)/i);
+    if (rem) {
+      try {
+        await api("/reason/memory", { method: "POST", body: { action: "add", text: rem[1].trim() } });
+        $("input").value = ""; grow();
+        flash("Saved to memory");
+      } catch (err) { flash("Not saved: " + err.message); }
+      return;
+    }
     if (retryText === undefined) {
       $("input").value = ""; grow();
       msgs.push({ role: "user", content: text });
@@ -1095,7 +1111,8 @@ button { cursor: pointer; }
       }
       msgs.push(entry);
       store.set("vx.msgs", msgs);
-      setStatus("ok", `Online · ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+      setStatus("ok", `Online · ${((performance.now() - t0) / 1000).toFixed(1)}s`
+        + (lastMemory > 0 ? ` · ${lastMemory} memor${lastMemory === 1 ? "y" : "ies"}` : ""));
       setTimeout(() => { loadUsage(); loadConfig(); }, 300);
       render();
     } catch (err) {
@@ -1429,6 +1446,7 @@ button { cursor: pointer; }
       : `<span style="color:var(--bad)">Unreachable</span> · ${esc(o.url)} · ${esc(String(h.error || (h.router && h.router.error) || "no answer"))}`;
     $("rModel").value = s.model || "";
     $("rFull").checked = !!s.always_full;
+    $("mChat").checked = s.memory_in_chat !== false;
     $("rClass").value = s.data_class || "internal";
     $("rBudget").value = s.run_budget_usd ?? 0.5;
     $("rTimeout").value = s.run_timeout_s ?? 180;
@@ -1444,6 +1462,13 @@ button { cursor: pointer; }
       : "Approved memory is personal data, so it isn't sent at this class. External models are allowed.";
   }
   $("rClass").addEventListener("change", classHint);
+  $("mChat").addEventListener("change", async (e) => {
+    try {
+      const r = await api("/reason/config", { method: "POST", body: { memory_in_chat: e.target.checked } });
+      rcfg = Object.assign(rcfg || {}, r);
+      flash(e.target.checked ? "Memory on for VIREÁX chats" : "Memory off for VIREÁX chats");
+    } catch (err) { e.target.checked = !e.target.checked; $("mOut").textContent = err.message; }
+  });
   $("rSave").onclick = async () => {
     const roles = {};
     $("rRoles").querySelectorAll("input[data-role]").forEach((i) => { roles[i.dataset.role] = i.value.trim(); });

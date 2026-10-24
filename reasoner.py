@@ -70,6 +70,7 @@ class Store:
         s.setdefault("data_class", "internal")
         s.setdefault("run_budget_usd", 0.5)
         s.setdefault("run_timeout_s", 180)
+        s.setdefault("memory_in_chat", True)   # send approved memory with plain VIREÁX chats
         d.setdefault("memory", [])
         d.setdefault("proposals", [])
         d.setdefault("benchmarks", [])
@@ -90,6 +91,8 @@ class Store:
                 s["model"] = str(patch["model"] or "").strip()
             if "always_full" in patch:
                 s["always_full"] = bool(patch["always_full"])
+            if "memory_in_chat" in patch:
+                s["memory_in_chat"] = bool(patch["memory_in_chat"])
             if "data_class" in patch:
                 if patch["data_class"] not in DATA_CLASSES:
                     raise ValueError("data class must be one of " + ", ".join(DATA_CLASSES))
@@ -355,6 +358,44 @@ class Orchestrator:
         if not isinstance(result, dict):
             raise OrchestrationError("Orchestration ended without a result.")
         return result
+
+
+MEMORY_CHAR_CAP = 8000
+
+
+def memory_block(memory):
+    """System text that gives a plain chat the user's approved memory. Empty when there is none."""
+    lines, used = [], 0
+    for m in reversed(as_list(memory)):   # newest first, so the cap drops the oldest
+        t = " ".join(str(m.get("text") or "").split())
+        if not t or used + len(t) > MEMORY_CHAR_CAP:
+            continue
+        lines.append("- " + t)
+        used += len(t)
+    if not lines:
+        return ""
+    lines.reverse()
+    return ("Persistent memory. The user approved each item below in VIREÁX Console; it is kept across "
+            "sessions and sent with every chat. Use it when it is relevant, and don't mention it otherwise. "
+            "If asked whether you have memory: yes, these approved items, which the user can view, edit and "
+            "delete under Settings → Reasoner. Nothing else from earlier sessions is kept, and new memory is "
+            "saved only when the user approves it (for example by typing /remember followed by the text). "
+            "Never claim you saved or changed a memory yourself.\n" + "\n".join(lines))
+
+
+def with_memory(req, memory):
+    """Copy of an OpenAI-style chat request with approved memory added to its system message."""
+    block = memory_block(memory)
+    msgs = [dict(m) for m in as_list(req.get("messages")) if isinstance(m, dict)]
+    if not block:
+        return req, 0
+    out = dict(req)
+    if msgs and msgs[0].get("role") == "system" and isinstance(msgs[0].get("content"), str):
+        msgs[0]["content"] = msgs[0]["content"].rstrip() + "\n\n" + block
+    else:
+        msgs.insert(0, {"role": "system", "content": block})
+    out["messages"] = msgs
+    return out, block.count("\n- ")
 
 
 def build_request(messages, settings, memory, actor_id):
