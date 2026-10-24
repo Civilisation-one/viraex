@@ -70,6 +70,12 @@ for _stream in (sys.stdout, sys.stderr):
 HERE = Path(__file__).resolve().parent
 UPSTREAM = os.environ.get("VIREAX_URL", "http://127.0.0.1:8000").rstrip("/")
 UPSTREAM_KEY = os.environ.get("VIREAX_KEY", "")
+# When VIREÁX is a local Ollama model, the Console talks to Ollama's native API so it can turn off
+# silent "thinking" (qwen3 and similar spend most of a reply on it) and keep the model in memory.
+OLLAMA_THINK = os.environ.get("OLLAMA_THINK", "false").strip().lower() in ("1", "true", "yes", "on")
+OLLAMA_KEEP_ALIVE = os.environ.get("OLLAMA_KEEP_ALIVE", "60m")
+OLLAMA_NUM_CTX = int(os.environ.get("OLLAMA_NUM_CTX", "0") or 0)   # 0 = the model's own setting
+OLLAMA_WARM_MODEL = os.environ.get("OLLAMA_WARM_MODEL", "vireax")
 BIND = os.environ.get("BIND", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8080"))
 DATA = Path(os.environ.get("DATA_DIR", HERE))
@@ -565,6 +571,63 @@ HOP_BY_HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer",
               "content-encoding"}
 
 
+# ---------------------------------------------------------------- local Ollama upstream
+_ollama_state = {"is": None, "checked": 0.0}
+
+
+def upstream_is_ollama():
+    """True when VIREAX_URL is an Ollama server. Checked once, rechecked a minute after a failure."""
+    mode = os.environ.get("VIREAX_BACKEND", "auto").strip().lower()
+    if mode in ("ollama", "openai"):
+        return mode == "ollama"
+    st = _ollama_state
+    if st["is"] is not None and (st["is"] or time.time() - st["checked"] < 60):
+        return st["is"]
+    try:
+        with urllib.request.urlopen(UPSTREAM + "/api/version", timeout=3) as r:
+            st["is"] = "version" in json.loads(r.read(4096) or b"{}")
+    except Exception:
+        st["is"] = False
+    st["checked"] = time.time()
+    return st["is"]
+
+
+def ollama_body(req, stream):
+    """Native /api/chat body for an OpenAI-style request."""
+    opts = {}
+    if req.get("temperature") is not None:
+        opts["temperature"] = float(req["temperature"])
+    if req.get("max_tokens"):
+        opts["num_predict"] = int(req["max_tokens"])
+    if OLLAMA_NUM_CTX:
+        opts["num_ctx"] = OLLAMA_NUM_CTX
+    msgs = [{"role": m.get("role", "user"), "content": m.get("content") if isinstance(m.get("content"), str)
+             else text_of({"content": m.get("content")})} for m in (req.get("messages") or []) if isinstance(m, dict)]
+    body = {"model": req.get("model") or OLLAMA_WARM_MODEL, "messages": msgs, "stream": bool(stream),
+            "think": OLLAMA_THINK, "keep_alive": OLLAMA_KEEP_ALIVE}
+    if opts:
+        body["options"] = opts
+    return body
+
+
+def warm_ollama():
+    """Load the VIREÁX model at start-up so the first message doesn't wait for it."""
+    if not OLLAMA_WARM_MODEL or not upstream_is_ollama():
+        return
+    body = {"model": OLLAMA_WARM_MODEL, "messages": [], "keep_alive": OLLAMA_KEEP_ALIVE}
+    if OLLAMA_NUM_CTX:
+        body["options"] = {"num_ctx": OLLAMA_NUM_CTX}
+    t0 = time.time()
+    try:
+        r = urllib.request.Request(UPSTREAM + "/api/chat", data=json.dumps(body).encode(),
+                                   headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(r, timeout=600).read()
+        print(f"  ollama:        {OLLAMA_WARM_MODEL} loaded in {time.time() - t0:.0f}s, kept for {OLLAMA_KEEP_ALIVE}, "
+              f"thinking {'on' if OLLAMA_THINK else 'off'}")
+    except Exception as e:
+        print(f"  ollama:        couldn't preload {OLLAMA_WARM_MODEL}: {e}")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "VireaxConsole/2.0"
 
@@ -738,6 +801,8 @@ class Handler(BaseHTTPRequestHandler):
                 req, n = reasoner.with_memory(req, REASON_STORE.approved_memory())
                 if n:
                     body = json.dumps(req, ensure_ascii=False).encode()
+            if upstream_is_ollama():
+                return self._ollama_chat(req, {"X-VX-Memory": str(n)})
             return self._proxy_upstream("POST", body, req, {"X-VX-Memory": str(n)})
 
         url, out_body, headers = provider_request(provider, req, max_out)
@@ -907,6 +972,78 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
+    def _ollama_chat(self, req, extra_headers):
+        """Chat with a local Ollama model through its native API, answered in OpenAI format."""
+        stream = bool(req.get("stream"))
+        body = ollama_body(req, stream)
+        r = urllib.request.Request(UPSTREAM + "/api/chat", data=json.dumps(body).encode(),
+                                   headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            resp = urllib.request.urlopen(r, timeout=600)
+        except urllib.error.HTTPError as e:
+            detail = e.read()[:600].decode("utf-8", "replace")
+            try:
+                detail = json.loads(detail).get("error") or detail
+            except Exception:
+                pass
+            return self._json(e.code, {"error": f"Ollama returned HTTP {e.code}: {detail}"})
+        except Exception as e:
+            return self._json(502, {"error": f"VIREÁX (Ollama) isn't answering at {UPSTREAM}: {e}"})
+        meter = Meter(req, "other")
+        model = body["model"]
+        try:
+            if stream:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Accel-Buffering", "no")
+                for k, v in extra_headers.items():
+                    self.send_header(k, v)
+                self.end_headers()
+                for line in resp:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        continue
+                    if obj.get("error"):
+                        self.wfile.write(f"data: {json.dumps({'error': obj['error']})}\n\n".encode())
+                        break
+                    txt = (obj.get("message") or {}).get("content") or ""
+                    if txt:
+                        chunk = {"model": model, "choices": [{"delta": {"content": txt}}]}
+                        self.wfile.write(f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode())
+                        self.wfile.flush()
+                    if obj.get("done"):
+                        meter.feed(obj)
+                        u = usage_of(obj)
+                        if u:
+                            fin = {"model": model, "choices": [{"delta": {}, "finish_reason": obj.get("done_reason") or "stop"}],
+                                   "usage": {"prompt_tokens": u[0], "completion_tokens": u[1]}}
+                            self.wfile.write(f"data: {json.dumps(fin)}\n\n".encode())
+                        break
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+            else:
+                obj = json.loads(resp.read() or b"{}")
+                meter.feed(obj)
+                u = usage_of(obj) or (0, 0, 0)
+                out = {"model": model, "provider": "ollama",
+                       "choices": [{"message": {"role": "assistant", "content": (obj.get("message") or {}).get("content") or ""},
+                                    "finish_reason": obj.get("done_reason") or "stop"}],
+                       "usage": {"prompt_tokens": u[0], "completion_tokens": u[1]}}
+                self._send(200, json.dumps(out, ensure_ascii=False).encode(), "application/json", extra_headers)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            resp.close()
+            try:
+                meter.commit()
+            except Exception as e:
+                sys.stderr.write(f"usage ledger error: {e}\n")
+
     def _proxy_upstream(self, method, body, req_json, extra_headers=None):
         target = UPSTREAM + self.path[len("/api"):]
         headers = {"Content-Type": self.headers.get("Content-Type", "application/json"),
@@ -998,6 +1135,7 @@ if __name__ == "__main__":
         print("  console token: from environment")
     else:
         print(f"  console token: {CONFIG.token}   ← enter this in the app under Settings")
+    threading.Thread(target=warm_ollama, daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
