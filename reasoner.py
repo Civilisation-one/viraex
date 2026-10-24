@@ -73,6 +73,8 @@ class Store:
         s.setdefault("memory_in_chat", True)   # send approved memory with plain VIREÁX chats
         s.setdefault("tools_enabled", True)    # VIREÁX may run commands (changes need approval)
         s.setdefault("tool_roots", [])         # project folders; empty = the defaults in tools.py
+        s.setdefault("fast_model", "anthropic/claude-sonnet-5-5")   # router hint for "vireax-fast"
+        s.setdefault("fast_budget_usd", 0.10)  # per message, enforced by the router
         d.setdefault("memory", [])
         d.setdefault("proposals", [])
         d.setdefault("benchmarks", [])
@@ -95,6 +97,13 @@ class Store:
                 s["always_full"] = bool(patch["always_full"])
             if "memory_in_chat" in patch:
                 s["memory_in_chat"] = bool(patch["memory_in_chat"])
+            if "fast_model" in patch:
+                s["fast_model"] = str(patch["fast_model"] or "").strip()
+            if "fast_budget_usd" in patch:
+                v = float(patch["fast_budget_usd"])
+                if not 0 < v <= 5:
+                    raise ValueError("fast budget must be between $0 and $5 per message")
+                s["fast_budget_usd"] = v
             if "tools_enabled" in patch:
                 s["tools_enabled"] = bool(patch["tools_enabled"])
             if "tool_roots" in patch:

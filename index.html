@@ -713,6 +713,20 @@ button { cursor: pointer; }
       <div class="test-out" id="rOut"></div>
       <div class="sheet-actions"><button class="btn primary" id="rSave" type="button">Save reasoner</button></div>
 
+      <h4>Fast VIREÁX</h4>
+      <p class="hint">Chat model <code>vireax-fast</code> sends each message as one call through the MKONE router, which picks the model under its policy and keeps a receipt. Much faster than the local model, but it can't run commands, and memory is only sent when the data class above is personal (the router then only uses models allowed for personal data).</p>
+      <div class="test-out" id="fRouter">Checking the router…</div>
+      <div class="row2">
+        <div class="field"><label for="fModel">Model</label><input id="fModel" type="text" list="routerModels" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="let the router choose"></div>
+        <div class="field"><label for="fBudget">Budget per message</label><div class="dollar"><input id="fBudget" type="number" inputmode="decimal" min="0.01" max="5" step="0.05"></div></div>
+      </div>
+      <div class="test-out" id="fOut"></div>
+      <div class="sheet-actions">
+        <button class="btn" id="fSave" type="button">Save</button>
+        <button class="btn primary" id="fUse" type="button">Use fast VIREÁX</button>
+        <button class="btn" id="fLocal" type="button">Use local VIREÁX</button>
+      </div>
+
       <h4>Commands</h4>
       <p class="hint">VIREÁX can run commands on this computer. Read-only commands inside the project folders run straight away; anything that could change something shows up in the chat with Run and Deny, and runs only when you tap Run.</p>
       <div class="toggle"><span>Let VIREÁX run commands</span><label class="switch"><input type="checkbox" id="tOn" aria-label="Let VIREÁX run commands"><span></span></label></div>
@@ -809,7 +823,7 @@ button { cursor: pointer; }
   };
   let cfg = Object.assign({}, DEFAULTS, store.get("vx.cfg", {}));
   let msgs = store.get("vx.msgs", []);          // [{role, content}]
-  let busy = false, ctrl = null, lastMemory = NaN;
+  let busy = false, ctrl = null, lastMemory = NaN, lastModel = "";
 
   // ---- token estimate & context trimming ----
   // Rough BPE-style estimate: ~4 chars/token for Latin text, ~1 token per CJK char, ~2 chars/token other scripts.
@@ -1111,6 +1125,7 @@ button { cursor: pointer; }
       throw e;
     }
     lastMemory = parseInt(res.headers.get("x-vx-memory") || "", 10);
+    lastModel = res.headers.get("x-vx-model") || "";
     const type = res.headers.get("content-type") || "";
     if (cfg.stream && res.body && (type.includes("event-stream") || type.includes("ndjson") || type.includes("jsonl"))) {
       const reader = res.body.getReader(), dec = new TextDecoder();
@@ -1197,6 +1212,7 @@ button { cursor: pointer; }
       msgs.push(entry);
       store.set("vx.msgs", msgs);
       setStatus("ok", `Online · ${((performance.now() - t0) / 1000).toFixed(1)}s`
+        + (lastModel ? ` · ${lastModel.split("/").pop()}` : "")
         + (lastMemory > 0 ? ` · ${lastMemory} memor${lastMemory === 1 ? "y" : "ies"}` : ""));
       setTimeout(() => { loadUsage(); loadConfig(); }, 300);
       render();
@@ -1533,6 +1549,13 @@ button { cursor: pointer; }
     $("rFull").checked = !!s.always_full;
     $("mChat").checked = s.memory_in_chat !== false;
     $("tOn").checked = s.tools_enabled !== false;
+    $("fModel").value = s.fast_model || "";
+    $("fBudget").value = s.fast_budget_usd ?? 0.1;
+    const rt = rcfg.router || {}, rh = rt.health || {};
+    $("fRouter").innerHTML = !rt.configured
+      ? `<span style="color:var(--warn)">Not connected.</span> Start civ-intelligence-layer, then restart the Console so it finds the router token.`
+      : rh.ok ? `<span style="color:var(--ok)">Connected</span> · ${esc(rt.url)} · policy ${esc(String(rh.policy_version || "?"))} · ${rh.models_ready ?? "?"} model(s) ready`
+      : `<span style="color:var(--bad)">Unreachable</span> · ${esc(rt.url)} · ${esc(String(rh.error || "no answer"))}`;
     $("tRoots").value = (rcfg.tool_roots || []).join("\n");
     $("tHint").textContent = (s.tool_roots || []).length ? `Commands run in ${rcfg.tool_shell || "the shell"}.`
       : `Using the default folders that exist on this computer. Commands run in ${rcfg.tool_shell || "the shell"}.`;
@@ -1551,6 +1574,16 @@ button { cursor: pointer; }
       : "Approved memory is personal data, so it isn't sent at this class. External models are allowed.";
   }
   $("rClass").addEventListener("change", classHint);
+  $("fSave").onclick = async () => {
+    try {
+      const r = await api("/reason/config", { method: "POST", body: { fast_model: $("fModel").value.trim(),
+        fast_budget_usd: parseFloat($("fBudget").value) || 0.1 } });
+      rcfg = Object.assign(rcfg || {}, r); $("fOut").textContent = ""; flash("Fast VIREÁX saved");
+    } catch (err) { $("fOut").textContent = err.message; }
+  };
+  const useModel = (m) => { cfg.model = m; store.set("vx.cfg", cfg); $("sModel").value = m; flash("Chat model: " + m); };
+  $("fUse").onclick = () => useModel("vireax-fast");
+  $("fLocal").onclick = () => useModel("vireax");
   $("tSave").onclick = async () => {
     try {
       const r = await api("/reason/config", { method: "POST", body: { tools_enabled: $("tOn").checked,
