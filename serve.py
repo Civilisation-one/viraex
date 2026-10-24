@@ -606,6 +606,37 @@ def upstream_is_ollama():
     return st["is"]
 
 
+_model_system = {}
+
+
+def ollama_model_system(model):
+    """The model's own SYSTEM prompt from its Modelfile, cached for 10 minutes ("" if none)."""
+    hit = _model_system.get(model)
+    if hit and time.time() - hit[1] < 600:
+        return hit[0]
+    text = ""
+    try:
+        r = urllib.request.Request(UPSTREAM + "/api/show", data=json.dumps({"model": model}).encode(),
+                                   headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(r, timeout=10) as resp:
+            text = str(json.loads(resp.read() or b"{}").get("system") or "").strip()
+    except Exception:
+        return hit[0] if hit else ""
+    _model_system[model] = (text, time.time())
+    return text
+
+
+def keep_model_system(msgs, model):
+    """Ollama drops the Modelfile's SYSTEM prompt when a request has its own system message,
+    so put the model's prompt first in that message to keep VIREÁX's persona."""
+    if not msgs or msgs[0].get("role") != "system":
+        return msgs
+    own = ollama_model_system(model)
+    if own and own not in (msgs[0].get("content") or ""):
+        msgs[0]["content"] = own + "\n\n" + (msgs[0].get("content") or "")
+    return msgs
+
+
 def ollama_body(req, stream):
     """Native /api/chat body for an OpenAI-style request."""
     opts = {}
@@ -1065,6 +1096,7 @@ class Handler(BaseHTTPRequestHandler):
             msgs[0]["content"] = (msgs[0]["content"] or "").rstrip() + "\n\n" + extra
         else:
             msgs.insert(0, {"role": "system", "content": extra})
+        keep_model_system(msgs, body["model"])
         state = {"model": body["model"], "messages": msgs, "options": body.get("options"), "roots": roots}
         self._sse_open(extra_headers)
         self._agent_loop(state)
@@ -1226,6 +1258,7 @@ class Handler(BaseHTTPRequestHandler):
         """Chat with a local Ollama model through its native API, answered in OpenAI format."""
         stream = bool(req.get("stream"))
         body = ollama_body(req, stream)
+        keep_model_system(body["messages"], body["model"])
         r = urllib.request.Request(UPSTREAM + "/api/chat", data=json.dumps(body).encode(),
                                    headers={"Content-Type": "application/json"}, method="POST")
         try:
