@@ -47,6 +47,10 @@ To keep it running, use the systemd unit in [`deploy/vireax-console.service`](de
 | `VIREAX_KEY` | none | Bearer token added to VIREÁX requests |
 | `BIND` / `PORT` | `0.0.0.0` / `8080` | Listen address. Binding to the Tailscale IP keeps it off the LAN |
 | `DATA_DIR` | this folder | Where `console.json` and `usage.json` are kept |
+| `VIREAX_BACKEND` | `auto` | `ollama` when VIREÁX is a local Ollama model, `openai` for any OpenAI-compatible server. `auto` asks the server |
+| `OLLAMA_THINK` | `false` | Let reasoning models (qwen3 and others) think silently before answering. Off is much faster |
+| `OLLAMA_KEEP_ALIVE` | `60m` | How long Ollama keeps the model loaded after a message. The model is also preloaded at start-up |
+| `OLLAMA_NUM_CTX` | model's own | Context size Ollama allocates. Lower it (e.g. `8192`) if `ollama ps` shows the model partly on CPU |
 | `ADMIN_TOKEN` | generated | Console token. If unset, one is generated and saved in `console.json` |
 
 ## Security
