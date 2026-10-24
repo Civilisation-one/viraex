@@ -60,6 +60,7 @@ from pathlib import Path
 
 import reasoner
 import tools
+import fast
 
 # Windows: console/log output may default to a legacy code page that can't print "Á" or "→".
 for _stream in (sys.stdout, sys.stderr):
@@ -552,6 +553,7 @@ def test_provider(provider):
 REASON_STORE = reasoner.Store(REASONER_FILE)
 ORCH = reasoner.Orchestrator(os.environ.get("ORCH_URL", ""), os.environ.get("ORCH_TOKEN", ""))
 ACTOR_ID = os.environ.get("VIREAX_ACTOR_ID", "console-owner")
+ROUTER = fast.RouterClient(os.environ.get("ROUTER_URL", "http://127.0.0.1:8700"), os.environ.get("ROUTER_TOKEN", ""))
 
 
 # ---------------------------------------------------------------- static assets
@@ -707,6 +709,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._deny()
             return self._json(200, {"settings": REASON_STORE.settings(), "roles": reasoner.STAGES,
                                     "tool_roots": tool_roots(), "tool_shell": tools.SHELL_NAME,
+                                    "router": {"url": ROUTER.url or None, "configured": ROUTER.configured,
+                                               "health": ROUTER.health()},
                                     "data_classes": reasoner.DATA_CLASSES,
                                     "orchestration": {"url": ORCH.url or None, "configured": ORCH.configured,
                                                       "health": ORCH.health()}})
@@ -802,6 +806,8 @@ class Handler(BaseHTTPRequestHandler):
         model = str(req.get("model") or "")
         if model.lower() == reasoner.MODEL_ID:
             return self._reason(req)
+        if model.lower() == fast.MODEL_ID:
+            return self._fast(req)
         provider = provider_for(None, model)
         row = CONFIG.provider(provider) if provider != "other" else None
         direct = bool(row and row["key"])
@@ -991,6 +997,64 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    # -- fast VIREÁX: one routed call through the MKONE router
+    def _fast(self, req):
+        stream = bool(req.get("stream"))
+        settings = REASON_STORE.settings()
+
+        def fail(code, msg):
+            if stream:
+                self._sse_open({})
+                return self._sse_end({"error": msg})
+            return self._json(code, {"error": msg})
+
+        if not ROUTER.configured:
+            return fail(503, "Fast VIREÁX needs the MKONE router. Start civ-intelligence-layer "
+                             "(scripts\\start-windows.ps1), then restart the Console so it picks up ROUTER_TOKEN.")
+        budget = float(settings.get("fast_budget_usd", 0.10))
+        reason = budget_block("other", budget)   # the Console's global limits; the router enforces its own
+        if reason:
+            return fail(429, reason)
+        max_out = int(req.get("max_tokens") or CONFIG.data["global"]["max_output"])
+        try:
+            request, n_mem, notes = fast.build_request(req.get("messages"), REASON_STORE.approved_memory()
+                                                       if settings.get("memory_in_chat", True) else [],
+                                                       settings, ACTOR_ID, max_out)
+        except ValueError as e:
+            return fail(400, str(e))
+        try:
+            out = ROUTER.route(request)
+        except fast.RouterError as e:
+            return fail(502, str(e))
+        rec = out.get("receipt") or {}
+        model = rec.get("selected_model_id") or ""
+        usage = rec.get("usage") or {}
+        inp, outp = usage.get("input_tokens"), usage.get("output_tokens")
+        if model and isinstance(inp, int) and isinstance(outp, int):
+            try:
+                LEDGER.add(provider_for(None, model), model.split("/")[-1], inp, outp)
+            except Exception as e:
+                sys.stderr.write(f"ledger error: {e}\n")
+        text = ((out.get("output") or {}).get("text") or "") if out.get("outcome") == "completed" else ""
+        if not text:
+            return fail(502, fast.explain_failure(out))
+        hdrs = {"X-VX-Memory": str(n_mem), "X-VX-Model": model, "X-VX-Receipt": str(rec.get("receipt_ref") or "")}
+        if notes:
+            hdrs["X-VX-Note"] = "; ".join(notes)
+        if not stream:
+            return self._json(200, {"model": model, "provider": "mkone-router",
+                                    "choices": [{"message": {"role": "assistant", "content": text}}],
+                                    "usage": {"prompt_tokens": inp, "completion_tokens": outp},
+                                    "receipt": rec.get("receipt_ref")})
+        self._sse_open(hdrs)
+        try:
+            for i in range(0, len(text), 240):
+                self._sse_text(text[i:i + 240])
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        self._sse_end({"choices": [{"delta": {}, "finish_reason": "stop"}],
+                       "usage": {"prompt_tokens": inp, "completion_tokens": outp}})
 
     # -- VIREÁX with the run_command tool (local Ollama)
     def _ollama_agent(self, req, roots, extra_headers):
@@ -1314,6 +1378,8 @@ if __name__ == "__main__":
     keys = [NAMES[p] for p in PROVIDERS if CONFIG.provider(p)["key"]]
     print(f"VIREÁX Console on http://{BIND}:{PORT}  →  VIREÁX at {UPSTREAM}")
     print(f"  data:          {DATA}")
+    print(f"  fast:          model \"{fast.MODEL_ID}\" → "
+          + (f"MKONE router at {ROUTER.url}" if ROUTER.configured else "not connected (set ROUTER_TOKEN)"))
     print(f"  reasoner:      model \"{reasoner.MODEL_ID}\" → "
           + (f"orchestration at {ORCH.url}" if ORCH.configured else "not connected (set ORCH_URL and ORCH_TOKEN)"))
     print(f"  provider keys: {', '.join(keys) if keys else 'none yet (add them in the app)'}")

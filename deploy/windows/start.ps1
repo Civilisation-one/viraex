@@ -66,6 +66,12 @@ if (-not $env:ORCH_TOKEN -and (Test-Path $intel)) {
     $env:ORCH_TOKEN = $t.orch_token
     if (-not $env:ORCH_URL) { $env:ORCH_URL = $(if ($t.orch_url) { $t.orch_url } else { "http://127.0.0.1:8710" }) }
 }
+# Fast VIREÁX ("vireax-fast") sends one call per message straight to the MKONE router.
+if (-not $env:ROUTER_TOKEN -and (Test-Path $intel)) {
+    $t = Get-Content $intel -Raw | ConvertFrom-Json
+    if ($t.router_token) { $env:ROUTER_TOKEN = $t.router_token }
+    if (-not $env:ROUTER_URL) { $env:ROUTER_URL = $(if ($t.router_url) { $t.router_url } else { "http://127.0.0.1:8700" }) }
+}
 
 $exe = $python[0]
 $pyArgs = @()
