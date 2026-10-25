@@ -112,6 +112,20 @@ Elsewhere, set `ORCH_URL` and `ORCH_TOKEN` for `serve.py` yourself. Settings →
 
 All need the console token. Data lives in `reasoner.json` next to `console.json`, written with `0600` permissions and ignored by git. Tests: `python3 -m unittest discover -s tests`.
 
+## Super Observer (VSO-001)
+
+[`observer.py`](observer.py) is the VIREÁX 0/13 Super Observer: one global observer that can verify evidence and run coordination the policy explicitly allows, and nothing more. It isn't wired into `serve.py` yet.
+
+- **Evidence records** carry a label (`ESTABLISHED`, `SUPPORTED`, `HYPOTHESIS`, `SPECULATION`, `UNKNOWN`, `REFUTED`) and a provenance (`OBSERVATION`, `DERIVATION`, `INFERENCE`, `SIMULATION`, `PREFERENCE`, `GOAL`). Malformed records, ids, timestamps and content hashes are rejected, not repaired. Hashes use canonical JSON (sorted keys, no spaces, UTF-8).
+- **Label changes** are recommendations that create a new record and keep the old one. `SUPPORTED` or `ESTABLISHED` needs a `PASS` with checks, a method, and at least one observation, derivation or simulation in the evidence; a model's inference alone never counts. `ESTABLISHED` also needs a verification with no open limitations.
+- **Verification** errors and malformed verifier output become `INCONCLUSIVE`, never `PASS`.
+- **Conflicts** (the same claim and scope both supported and refuted) are kept and listed, not resolved automatically.
+- **Coordination** is checked against a versioned allow-list policy when it runs, not when it is requested. `PROPOSE_STATE_CHANGE` only returns a proposal. `mirrorme.memory` always needs `user-memory-approval`, and `civilisationone.publish` always needs `publication-authorisation`.
+- **Audit log**: append-only and hash-chained, optionally to a JSONL file. Edited, reordered or deleted entries fail validation. That detects tampering but can't stop someone with write access rewriting the whole chain.
+- **Reality-pixels**: 512 on an 8×8×8 grid, `i = 64x + 8y + z`. This is an indexing convention, not a claim about physical space. Neighbours need an explicit topology (`face`, `edge` or `corner`).
+
+Tests: `python3 -m unittest tests.test_observer`.
+
 ## Prices
 
 Default prices are USD per million tokens, checked on 15 October 2026. The Anthropic prices come from Anthropic's pricing page; the others come from price trackers. Edit them in the app (tap the cost line → **Edit prices**). Check the provider model IDs with **Test key**, which lists each provider's real model names.
