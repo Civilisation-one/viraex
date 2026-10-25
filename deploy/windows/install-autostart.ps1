@@ -16,6 +16,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $taskName = "VIREAX Console"
+$watchName = "VIREAX Console watchdog"
 $ruleName = "VIREAX Console (Tailscale only)"
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -25,6 +26,11 @@ if (-not $isAdmin) {
 }
 
 function Stop-ConsoleServer {
+    # The supervisor loop first, or it would start serve.py again straight away.
+    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe' OR Name = 'pwsh.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like "*start.ps1*" -and $_.CommandLine -like "*-Log*" } |
+        ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
     Get-CimInstance Win32_Process -Filter "Name LIKE 'python%' OR Name = 'py.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -like "*serve.py*" } |
         ForEach-Object { Invoke-CimMethod -InputObject $_ -MethodName Terminate | Out-Null }
@@ -34,13 +40,16 @@ if ($Uninstall) {
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     Stop-ConsoleServer
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $watchName -Confirm:$false -ErrorAction SilentlyContinue
     Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
-    Write-Host "Removed the auto-start task and firewall rule. Your settings and keys in %LOCALAPPDATA%\VIREAX-Console are untouched."
+    Write-Host "Removed the auto-start and watchdog tasks and the firewall rule. Your settings and keys in %LOCALAPPDATA%\VIREAX-Console are untouched."
     exit 0
 }
 
 $start = Join-Path $PSScriptRoot "start.ps1"
 if (-not (Test-Path $start)) { Write-Error "start.ps1 not found next to this script." }
+$watchdog = Join-Path $PSScriptRoot "watchdog.ps1"
+if (-not (Test-Path $watchdog)) { Write-Error "watchdog.ps1 not found next to this script." }
 
 # 1. Firewall: allow the port only from Tailscale addresses (100.64.0.0/10), not the home network or internet.
 Remove-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
@@ -54,13 +63,26 @@ $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument (
     "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$start`" -VireaxUrl `"$VireaxUrl`" -Port $Port -Log")
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+    -StartWhenAvailable -DontStopOnIdleEnd -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+Stop-ConsoleServer
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
 Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings `
     -Principal $principal -Description "VIREÁX Console: phone chat app and AI gateway" | Out-Null
-Write-Host "Auto-start: '$taskName' runs whenever $user signs in."
+Write-Host "Auto-start: '$taskName' runs whenever $user signs in, and restarts the server if it exits."
+
+# 2b. Watchdog: every 5 minutes, start the task if it isn't running and restart a server that has hung.
+$wAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument (
+    "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$watchdog`" -Port $Port")
+$wTrigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) `
+    -RepetitionInterval (New-TimeSpan -Minutes 5)
+$wSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -MultipleInstances IgnoreNew
+Unregister-ScheduledTask -TaskName $watchName -Confirm:$false -ErrorAction SilentlyContinue
+Register-ScheduledTask -TaskName $watchName -Action $wAction -Trigger $wTrigger -Settings $wSettings `
+    -Principal $principal -Description "Keeps the VIREÁX Console answering" | Out-Null
+Write-Host "Watchdog: '$watchName' checks it every 5 minutes (log: watchdog.log)."
 
 # 3. Start it now (stopping any copy already running) and show the console token.
 Stop-ConsoleServer
@@ -85,3 +107,18 @@ else { Write-Host "Not answering yet. Check the log: $log" -ForegroundColor Yell
 if ($token -and $token -ne "from") { Write-Host "Console token: $token" -ForegroundColor Cyan }
 $ts = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like "100.*" } | Select-Object -First 1).IPAddress
 if ($ts) { Write-Host "On your phone (Tailscale on): http://${ts}:$Port" -ForegroundColor Green }
+
+# 4. Things outside this script that also take the Console offline.
+$ac = (powercfg /query SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 2>$null | Select-String "Current AC Power Setting Index:\s+0x([0-9a-f]+)")
+if ($ac -and [Convert]::ToInt32($ac.Matches[0].Groups[1].Value, 16) -gt 0) {
+    Write-Host "Note: this PC sleeps when idle on mains power, which takes the Console offline. To stop that: powercfg /change standby-timeout-ac 0" -ForegroundColor Yellow
+}
+if (Get-Command tailscale -ErrorAction SilentlyContinue) {
+    $serve = (& tailscale serve status 2>&1 | Out-String)
+    if ($serve -match "127\.0\.0\.1:$Port|localhost:$Port") {
+        Write-Host "Tailscale Serve forwards to port $Port." -ForegroundColor Green
+    } else {
+        Write-Host "Tailscale Serve isn't forwarding to port $Port. For the https://<pc>.<tailnet>.ts.net address, run:  tailscale serve --bg $Port" -ForegroundColor Yellow
+        Write-Host $serve
+    }
+}

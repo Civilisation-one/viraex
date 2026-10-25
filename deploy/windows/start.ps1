@@ -82,14 +82,34 @@ $pyArgs += @("-u", "`"$(Join-Path $root "serve.py")`"")
 $ErrorActionPreference = "Continue"
 
 if ($Log) {
-    $outLog = Join-Path $data "console.log"      # startup lines, including the console token
-    $reqLog = Join-Path $data "requests.log"     # one line per request, and any errors
-    foreach ($f in @($outLog, $reqLog)) {
-        if (Test-Path $f) { Move-Item -Force $f "$f.old" }
+    # Supervisor: Task Scheduler's "restart on failure" only covers a task that fails to start,
+    # not a server that starts and later exits. So restart serve.py here whenever it stops.
+    $outLog = Join-Path $data "console.log"      # this run's startup lines, including the console token
+    $reqLog = Join-Path $data "requests.log"     # this run's timestamped requests, and any errors
+    $restartLog = Join-Path $data "restarts.log" # one line per exit: time, exit code, how long it ran
+    $delay = 5
+    while ($true) {
+        # Move the previous run's output into the .old history files, so a crash's last lines survive.
+        foreach ($f in @($outLog, $reqLog)) {
+            if (Test-Path $f) {
+                $old = "$f.old"
+                if ((Test-Path $old) -and (Get-Item $old).Length -gt 5MB) { Move-Item -Force $old "$f.old2" }
+                Get-Content $f -Raw -ErrorAction SilentlyContinue | Add-Content -Path $old -Encoding utf8
+                Remove-Item $f -Force -ErrorAction SilentlyContinue
+            }
+        }
+        $started = Get-Date
+        $p = Start-Process -FilePath $exe -ArgumentList $pyArgs -NoNewWindow -PassThru -Wait `
+            -RedirectStandardOutput $outLog -RedirectStandardError $reqLog
+        $ran = [int]((Get-Date) - $started).TotalSeconds
+        # Back off if it keeps dying quickly; reset once it has run for 5 minutes.
+        if ($ran -ge 300) { $delay = 5 } else { $delay = [Math]::Min($delay * 2, 300) }
+        if ($p.ExitCode -eq 2) { $delay = [Math]::Max($delay, 60) }   # port in use
+        $line = "{0}  exited with code {1} after {2}s, restarting in {3}s" -f `
+            (Get-Date -Format "yyyy-MM-ddTHH:mm:ss"), $p.ExitCode, $ran, $delay
+        Add-Content -Path $restartLog -Value $line -Encoding utf8
+        Start-Sleep -Seconds $delay
     }
-    $p = Start-Process -FilePath $exe -ArgumentList $pyArgs -NoNewWindow -PassThru -Wait `
-        -RedirectStandardOutput $outLog -RedirectStandardError $reqLog
-    exit $p.ExitCode
 } else {
     Write-Host "Data folder: $data"
     $p = Start-Process -FilePath $exe -ArgumentList $pyArgs -NoNewWindow -PassThru -Wait

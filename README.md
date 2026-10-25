@@ -35,7 +35,25 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\start.ps1           # tr
 powershell -ExecutionPolicy Bypass -File deploy\windows\install-autostart.ps1   # as Administrator: start at sign-in
 ```
 
-`install-autostart.ps1` opens the port to Tailscale devices only (100.64.0.0/10), registers a "VIREAX Console" task that starts at sign-in and restarts on failure, starts it, and prints the console token and phone link. Data and logs go to `%LOCALAPPDATA%\VIREAX-Console`. Add `-VireaxUrl http://127.0.0.1:PORT` if VIREÁX isn't on port 8000, and `-Uninstall` to remove the task and firewall rule.
+`install-autostart.ps1` opens the port to Tailscale devices only (100.64.0.0/10), registers a "VIREAX Console" task that starts at sign-in, starts it, and prints the console token and phone link. Add `-VireaxUrl http://127.0.0.1:PORT` if VIREÁX isn't on port 8000, and `-Uninstall` to remove both tasks and the firewall rule. Run it again after every `git pull` so the running server picks up the new code.
+
+Keeping it up:
+
+- **Restarts.** The task runs `start.ps1 -Log`, which restarts the server whenever it exits, waiting longer if it keeps failing quickly. Task Scheduler's own "restart on failure" doesn't do this: it only retries a task that fails to start.
+- **Watchdog.** A second task, "VIREAX Console watchdog", runs `watchdog.ps1` every 5 minutes. It starts the main task if it isn't running, and restarts the server if `/healthz` doesn't answer twice in a row.
+- **Sleep and Tailscale.** The installer warns if the PC sleeps on mains power and checks that `tailscale serve` forwards to the Console's port. A sleeping PC or a missing Serve rule takes the Console offline too, and nothing in this repo can fix that.
+
+Logs in `%LOCALAPPDATA%\VIREAX-Console`:
+
+| File | What's in it |
+|---|---|
+| `console.log` | The current run's startup lines, including the console token |
+| `requests.log` | The current run's requests, one timestamped line each, plus any errors and tracebacks |
+| `*.log.old` | Earlier runs, so the last lines before a crash are kept |
+| `restarts.log` | Each exit: time, exit code, how long it ran |
+| `watchdog.log` | Each time the watchdog started or restarted something |
+
+`GET /healthz` returns the server's process id, start time and uptime.
 
 ### Linux
 

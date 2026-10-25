@@ -70,6 +70,8 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 HERE = Path(__file__).resolve().parent
+START_TIME = time.time()
+STARTED = dt.datetime.now().astimezone().isoformat(timespec="seconds")
 UPSTREAM = os.environ.get("VIREAX_URL", "http://127.0.0.1:8000").rstrip("/")
 UPSTREAM_KEY = os.environ.get("VIREAX_KEY", "")
 # When VIREÁX is a local Ollama model, the Console talks to Ollama's native API so it can turn off
@@ -677,7 +679,8 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "VireaxConsole/2.0"
 
     def log_message(self, fmt, *args):
-        sys.stderr.write("%s  %s\n" % (self.address_string(), fmt % args))
+        stamp = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+        sys.stderr.write("%s  %s  %s\n" % (stamp, self.address_string(), fmt % args))
 
     # -- helpers
     def _send(self, code, body, ctype, extra=None):
@@ -760,7 +763,8 @@ class Handler(BaseHTTPRequestHandler):
                               "application/json; charset=utf-8",
                               {"Content-Disposition": 'attachment; filename="vireax-memory.json"'})
         if path == "/healthz":
-            return self._json(200, {"ok": True, "upstream": UPSTREAM})
+            return self._json(200, {"ok": True, "upstream": UPSTREAM, "pid": os.getpid(),
+                                    "started": STARTED, "uptime_s": int(time.time() - START_TIME)})
         if path.startswith("/api/"):
             if not self._authed():
                 return self._deny()
@@ -1409,7 +1413,7 @@ if __name__ == "__main__":
               f"Or start the console on another port, e.g. PORT=8787.", file=sys.stderr)
         sys.exit(2)
     keys = [NAMES[p] for p in PROVIDERS if CONFIG.provider(p)["key"]]
-    print(f"VIREÁX Console on http://{BIND}:{PORT}  →  VIREÁX at {UPSTREAM}")
+    print(f"VIREÁX Console on http://{BIND}:{PORT}  →  VIREÁX at {UPSTREAM}  (started {STARTED}, pid {os.getpid()})")
     print(f"  data:          {DATA}")
     print(f"  fast:          model \"{fast.MODEL_ID}\" → "
           + (f"MKONE router at {ROUTER.url}" if ROUTER.configured else "not connected (set ROUTER_TOKEN)"))
