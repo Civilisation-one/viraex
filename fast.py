@@ -84,6 +84,31 @@ def build_request(messages, memory, settings, actor_id, max_tokens):
     return req, sent, notes
 
 
+DIRECT_PURPOSE = "console.provider_chat"
+
+
+def build_direct_request(messages, actor_id, max_tokens, provider, model, data_class, max_cost_usd):
+    """A chat the user addressed to one provider's model, as a routed request.
+
+    The model is a route hint: the router may refuse it under its policy and says so in the receipt.
+    No VIREÁX prompt and no memory are added — this is the user's direct chat with that model.
+    """
+    developer, user = transcript(messages)
+    hint = model if "/" in str(model) else f"{provider}/{model}"
+    req = {
+        "schema_version": "c1.router.v1",
+        "request_id": "vxd_" + uuid.uuid4().hex,
+        "actor_id": actor_id,
+        "purpose": DIRECT_PURPOSE,
+        "data_classification": data_class or "internal",
+        "input": {"system": developer or "Answer the user's latest message.", "user": user},
+        "route_hint": {"model_id": hint},
+        "budget": {"max_tokens": int(max_tokens), "max_duration_ms": 120_000,
+                   "max_cost_usd": round(float(max_cost_usd), 4), "max_retries": 1},
+    }
+    return req
+
+
 class RouterError(Exception):
     pass
 

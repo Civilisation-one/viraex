@@ -1,0 +1,102 @@
+{
+ "check": "T6 observability",
+ "results": [
+  {
+   "system": "A: shear, read x1",
+   "dim": 2,
+   "unobservable_dim": 0,
+   "basis": [],
+   "stabilises_at_d": true,
+   "D_invariant": true,
+   "inside_ker_R": true,
+   "equivalence_matches_N": true,
+   "e2_invisible_now": true,
+   "e2_visible_at_step_1": true
+  },
+  {
+   "system": "B: diagonal, read x1",
+   "dim": 2,
+   "unobservable_dim": 1,
+   "basis": [
+    [
+     "0",
+     "1"
+    ]
+   ],
+   "stabilises_at_d": true,
+   "D_invariant": true,
+   "inside_ker_R": true,
+   "equivalence_matches_N": true
+  },
+  {
+   "system": "C: 3D, hidden axis",
+   "dim": 3,
+   "unobservable_dim": 1,
+   "basis": [
+    [
+     "0",
+     "0",
+     "1"
+    ]
+   ],
+   "stabilises_at_d": true,
+   "D_invariant": true,
+   "inside_ker_R": true,
+   "equivalence_matches_N": true
+  },
+  {
+   "system": "Qubit: Z only, idle",
+   "dim": 3,
+   "unobservable_dim": 2,
+   "basis": [
+    [
+     "1",
+     "0",
+     "0"
+    ],
+    [
+     "0",
+     "1",
+     "0"
+    ]
+   ],
+   "stabilises_at_d": true,
+   "D_invariant": true,
+   "inside_ker_R": true,
+   "equivalence_matches_N": true,
+   "same_record_different_purity": true,
+   "purities": [
+    "5/8",
+    "3/4"
+   ]
+  },
+  {
+   "system": "Qubit: Z only, rotation about x",
+   "dim": 3,
+   "unobservable_dim": 1,
+   "basis": [
+    [
+     "1",
+     "0",
+     "0"
+    ]
+   ],
+   "stabilises_at_d": true,
+   "D_invariant": true,
+   "inside_ker_R": true,
+   "equivalence_matches_N": true
+  },
+  {
+   "system": "Qubit: X, Y, Z",
+   "dim": 3,
+   "unobservable_dim": 0,
+   "basis": [],
+   "stabilises_at_d": true,
+   "D_invariant": true,
+   "inside_ker_R": true,
+   "equivalence_matches_N": true
+  }
+ ],
+ "failures": [],
+ "outcome": "pass"
+}

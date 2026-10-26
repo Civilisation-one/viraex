@@ -7,13 +7,14 @@ It runs on the machine that hosts VIREÁX and is reached from the phone over Tai
 ## What it does
 
 - **Chat with VIREÁX** with streaming replies, a context-window gauge that drops the oldest turns automatically, and conversations saved on the phone.
-- **Talk to providers directly.** Anthropic, OpenAI, Google Gemini, Mistral, xAI and DeepSeek, using keys stored on the server. Model `vireax` goes to VIREÁX; a provider's model goes straight to that provider when its key is saved.
+- **Talk to a provider's models.** Anthropic, OpenAI, Google Gemini, Mistral, xAI and DeepSeek. By default these chats go through the MKONE router ([civ-intelligence-layer](https://github.com/Civilisation-one/civ-intelligence-layer)) with the chosen model as a route hint, so the router's policy, budgets and receipts apply. Turning off **Send provider chats through the MKONE router** under Settings → Providers sends them straight to the provider with the key saved here. Model `vireax` goes to VIREÁX.
 - **Token counter** for all providers: input, output, cached tokens, requests and cost, read from each provider's own usage reports.
 - **Request cost calculator.** Tap the message box to see the estimated tokens and cost before sending, across 14 models.
 - **Persistent memory.** Items you approve are kept on the server and sent with every VIREÁX chat, so it remembers you across sessions and devices. Type `/remember …` in the chat box to save something, and view, edit or delete items under Settings → Reasoner. Direct provider chats never get it; switch it off for VIREÁX chats there too.
 - **Fast VIREÁX.** Chat model `vireax-fast` sends each message as one call through the MKONE router ([civ-intelligence-layer](https://github.com/Civilisation-one/civ-intelligence-layer)), which picks the model under its policy (Claude Sonnet 5.5 by default), enforces budgets and keeps a receipt. No provider keys in the Console. It can't run commands, and memory is only sent when the data class is personal. Switch under Settings → Reasoner → Fast VIREÁX.
 - **Commands on this computer.** VIREÁX (on local Ollama) can run commands. Read-only ones, like listing, searching and viewing files, `git status/log/diff` and `ollama ps`, run straight away inside your project folders. Anything else appears in the chat as a card with the exact command and folder, and runs only when you tap **Run**. Set the folders and turn it off under Settings → Reasoner → Commands. The rules are in [`tools.py`](tools.py).
 - **Reasoning protocol.** Chat with model `vireax-reason` to run the VIREÁX agent spec through the Civilisation.One intelligence layer: routed calls with receipts, calculations recomputed in code, an objection ledger, and memory that is only saved when you approve it. See [Reasoning protocol](#reasoning-protocol).
+- **Research Mode.** Research tasks keep a question with its claims, evidence and runs. A claim's status follows one evidence standard enforced in code: only a confirmed source or a passing executed check makes it Established, and model agreement alone stays Model-reviewed only. Attach a task to `vireax-reason` chats and each run is recorded with its models, model families, receipts and objections; reports come out as Markdown. Read-only: it never runs commands or touches your repositories. See [Research Mode](#research-mode).
 - **Live spending control.** Daily and monthly budgets per provider and overall, a per-request cap, an on/off switch per provider and one switch to stop all spending. Requests that would go over a limit are refused before they are sent.
 
 ## Run it
@@ -59,7 +60,7 @@ To keep it running, use the systemd unit in [`deploy/vireax-console.service`](de
 ## Security
 
 - Provider keys live only in `console.json` on the server, written with `0600` permissions. The app shows the last four characters and never receives the full key.
-- `console.json`, `usage.json` and `reasoner.json` are in `.gitignore`. Don't commit them.
+- `console.json`, `usage.json`, `reasoner.json` and `research.json` are in `.gitignore`. Don't commit them.
 - Chats, key changes, budget changes, ingest and reset all need the console token (`X-Console-Token` header).
 
 ## API for VIREÁX / GIR
@@ -111,6 +112,42 @@ Elsewhere, set `ORCH_URL` and `ORCH_TOKEN` for `serve.py` yourself. Settings →
 | `GET/POST /reason/bench` | Benchmarks; actions `create`, `record`, `resolve`, `delete` |
 
 All need the console token. Data lives in `reasoner.json` next to `console.json`, written with `0600` permissions and ignored by git. Tests: `python3 -m unittest discover -s tests`.
+
+## Research Mode
+
+Settings → Research holds research tasks. Each task has a question, the source revision it refers to, a cheapest decisive next test, its claims and its runs.
+
+| Status | What it takes |
+|---|---|
+| Established | A confirmed source, or an executed check that passed |
+| Supported | Outside evidence (derivation, source, check or outside report), not executably checked |
+| Model-reviewed only | Only model reviews; reviews from one model family count as one |
+| Hypothesis | The test that would settle it is named |
+| Speculation | No test identified yet |
+| Unknown | An open question |
+| Contradicted | An executed check or confirmed source went against it |
+
+The server refuses a status the evidence doesn't support, and evidence that goes against a claim moves it down automatically. Pick a task under **Attach reasoning chats to** and every `vireax-reason` chat gets the task's question and claims as context; the run is recorded in the task with each call's model, family, receipt and cost, a note on how independent the calls were, the objection ledger and any checks. **Record work done elsewhere** logs a run by another AI or a person, marked as not checked by the Console.
+
+**Load TLT workspace** imports [`research_seed/tlt.json`](research_seed/tlt.json): the Thin Line Theory tasks (T6 nullspace, 8D+1 geometry and the signature transition, Check 1, and the parked temporal-substrate branch). Its Established claims cite the executable checks in [`research_checks/`](research_checks/), with their output in `research_checks/results/`:
+
+```bash
+python3 research_checks/t6_observability.py     # exact arithmetic, standard library
+python3 research_checks/signature_change.py     # standard library
+python3 research_checks/kuramoto_honeycomb.py   # needs numpy
+```
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /research` | Task list, statuses and available seeds |
+| `GET /research/task?id=…` | One task with claims, evidence and runs |
+| `GET /research/report?id=…` | The task's report as Markdown (`&download=1` to save it) |
+| `POST /research` | Actions `create`, `update`, `delete`, `add_claim`, `edit_claim`, `set_status`, `add_evidence`, `delete_claim`, `add_run`, `import` |
+| `vx_research` in a `vireax-reason` chat body | Attach the run to that task |
+
+All need the console token. Data lives in `research.json` next to `console.json`, written with `0600` permissions and ignored by git.
+
+[`docs/audit-mirrorme-pr70-pr74.md`](docs/audit-mirrorme-pr70-pr74.md) records why Research Mode builds on `vireax-reason` and not on MirrorME's critic-panel adapters.
 
 ## Prices
 

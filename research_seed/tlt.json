@@ -1,0 +1,148 @@
+{
+ "about": "Thin Line Theory research workspace, from the 25-26 Oct 2026 sessions. Import under Settings → Research → Load TLT workspace. Existing tasks with the same id are left alone.",
+ "tasks": [
+  {
+   "id": "t_tlt_t6",
+   "title": "T6 — nullspace as the unobservable subspace",
+   "project": "Thin Line Theory",
+   "question": "What exactly is the TLT nullspace in the observation sense, and how does it bear on Check 1?",
+   "source_revision": "TLT 8D+1 framework v0.1 (26 Oct 2026); checks at research_checks/ in this repo",
+   "links": ["https://claude.ai/artifact/HVqhh6breXeFuSHnZ1Gvs4"],
+   "next_test": "Declare Check 1's measurement set and whether the proposed law acts on the density matrix as a whole; then write down the standard-QM null model it is tested against.",
+   "notes": "Naming rule: 'unobservable subspace' (this task) and 'dual void' (the cotangent fibre in 8D+1) are different objects. Any identity between them must be derived.",
+   "claims": [
+    {"id": "c_t6_def", "status": "established",
+     "text": "For linear dynamics x→Dx observed through R, the unobservable subspace N = ∩ₖ ker(RDᵏ) equals the kernel of the observability matrix [R; RD; …; RD^(d−1)], is D-invariant, lies in ker R, and x ~ z (identical records forever) exactly when x − z ∈ N.",
+     "evidence": [{"kind": "check", "outcome": "pass", "ref": "research_checks/t6_observability.py",
+                   "detail": "Exact rational arithmetic on six systems: stabilisation after d terms, D-invariance, containment in ker R and the equivalence rule all hold (results/t6_observability.json)."}]},
+    {"id": "c_t6_later", "status": "established",
+     "text": "A state can be invisible now (Rx = 0) and still become observable later, when x is in ker R but outside N.",
+     "evidence": [{"kind": "check", "outcome": "pass", "ref": "research_checks/t6_observability.py",
+                   "detail": "System A (shear, read x₁): e₂ gives no output at step 0 and a nonzero output at step 1; N = {0}."}]},
+    {"id": "c_t6_purity", "status": "established",
+     "text": "Qubit purity is a function of the observable quotient only when the measurements are tomographically complete; with Z-only records, two states with identical records can have different purity.",
+     "evidence": [{"kind": "check", "outcome": "pass", "ref": "research_checks/t6_observability.py",
+                   "detail": "Bloch vectors (0,0,½) and (½,0,½): same Z records, purities 5/8 and 3/4. With X, Y and Z measured, N = {0}."}]},
+    {"id": "c_t6_nonlinear", "status": "supported",
+     "text": "If Check 1's entropy-dependent evolution holds, TLT's own dynamics is nonlinear in ρ, so the linear N describes only the standard-QM null model, not TLT.",
+     "evidence": [{"kind": "derivation", "outcome": "pass", "ref": "Chat review, 26 Oct 2026",
+                   "detail": "Purity Tr ρ² is quadratic in ρ; a law that depends on it is not a linear map on density matrices."}]},
+    {"id": "c_t6_signalling", "status": "supported",
+     "text": "A purity-dependent law must act on ρ as a whole, not on the pure states of an ensemble, or it permits faster-than-light signalling; mixed states then can't be read as ignorance.",
+     "test": "",
+     "evidence": [{"kind": "derivation", "outcome": "pass", "ref": "Gisin 1990; Polchinski 1991 (cited from memory, not opened)",
+                   "detail": "Nonlinear pure-state dynamics lets a remote ensemble choice change local statistics."}]},
+    {"id": "c_t6_dualvoid", "status": "supported",
+     "text": "The 8D+1 dual void (cotangent fibre) and the T6 unobservable subspace are distinct mathematical objects.",
+     "evidence": [{"kind": "derivation", "outcome": "pass", "ref": "TLT 8D+1 v0.2, section 6",
+                   "detail": "One is a fibre bundle over the 4D base; the other is a kernel of an observability operator."}]}
+   ],
+   "runs": [
+    {"kind": "external", "model": "ChatGPT (OpenAI)", "summary": "Drafted '8D+1 Mathematical Framework v0.1' with axioms A1–A9, T6 definition and verification plan; flagged its eight-object list as a guess."},
+    {"kind": "external", "model": "claude-opus-5-5", "summary": "Reviewed v0.1: finite observability matrix by Cayley–Hamilton; quotient test settled by the measurement set; entropy-dependent law is nonlinear in ρ (no-signalling constraint)."}
+   ]
+  },
+  {
+   "id": "t_tlt_8d1",
+   "title": "8D+1 geometry and the signature transition",
+   "project": "Thin Line Theory",
+   "question": "Does the collapse point act as a Euclidean-to-Lorentzian signature change, and does that give TLT anything Hartle–Hawking doesn't?",
+   "source_revision": "TLT v0.2 (cotangent bundle), v0.3.1 (transition audit), v0.4 formulation and audit, 26 Oct 2026",
+   "links": ["https://claude.ai/artifact/HVqhh6breXeFuSHnZ1Gvs4"],
+   "next_test": "Name which TLT element — three time vectors becoming space, the dual void, or the observer bridge — changes the junction or what follows it, and derive one observable that differs from the no-boundary instanton.",
+   "notes": "Canonical 8D+1 (Marek): a 4D time-space (collapse point plus three time vectors), its dual void, and +1 = the observer effect and bridge to observations. Working model: dual void = cotangent bundle T*M; bridge = record map defined on the Lorentzian domain only.",
+   "claims": [
+    {"id": "c_8d_symplectic", "status": "supported",
+     "text": "Taking the dual void as the cotangent bundle of the 4D base gives an 8-dimensional space with the canonical symplectic form ω = dqᵘ ∧ dpᵤ.",
+     "evidence": [{"kind": "derivation", "outcome": "pass", "ref": "TLT 8D+1 v0.2, sections 1–2", "detail": "Standard construction: dim T*M = 2 dim M; ω = −dλ with λ = pᵤ dqᵘ."}]},
+    {"id": "c_8d_space", "status": "hypothesis",
+     "text": "With metric diag(F, a², a², a²), the collapse coordinate is the one that flips sign, so after the transition the three time vectors are the spatial directions.",
+     "test": "Confirm against Marek's canonical meaning of the three time vectors before building on it.",
+     "evidence": []},
+    {"id": "c_8d_flat", "status": "established",
+     "text": "Flat slices with vacuum and a cosmological constant: the zero-extrinsic-curvature junction forces Λ = 0 and constant a (a conditional no-go for this minimal model only).",
+     "evidence": [{"kind": "check", "outcome": "pass", "ref": "research_checks/signature_change.py", "detail": "Lorentzian H² = Λ/3 never vanishes for Λ > 0; the Euclidean side needs Λ ≤ 0."}]},
+    {"id": "c_8d_closed", "status": "established",
+     "text": "Closed slices with Λ > 0: a = ℓ cosh(t/ℓ) (Lorentzian) and a = ℓ cos(τ/ℓ) (Euclidean), ℓ = √(3/Λ), solve their Friedmann equations and meet at a = ℓ with zero derivative — the no-boundary instanton.",
+     "evidence": [{"kind": "check", "outcome": "pass", "ref": "research_checks/signature_change.py", "detail": "Friedmann residuals ≈ 1e-10 on both sides; a and a′ match at the junction (results/signature_change.json)."}]},
+    {"id": "c_8d_lapse", "status": "established",
+     "text": "With a continuous lapse F = −s, the junction condition a′/√|F| → 0 holds for the closed-slice solution.",
+     "evidence": [{"kind": "check", "outcome": "pass", "ref": "research_checks/signature_change.py", "detail": "a′(s)/√s = sinh(t/ℓ) falls from 1e-2 to 4e-7 as s goes from 0.1 to 1e-4."}]},
+    {"id": "c_8d_forbidden", "status": "established",
+     "text": "The regularised mass-shell constraint p_s² + F(|p|²/a² + m²) = 0 has real p_s only where F ≤ 0: massive particles can't propagate classically in the Euclidean phase.",
+     "evidence": [{"kind": "check", "outcome": "pass", "ref": "research_checks/signature_change.py", "detail": "Sign table for F = −0.5, 0, 0.5."}]},
+    {"id": "c_8d_turning", "status": "hypothesis",
+     "text": "F = 0 is a dynamical turning point of the particle flow, not only a point where p_s = 0 on the constraint surface.",
+     "test": "Analyse the Hamiltonian flow of the rescaled constraint at F = 0, where rescaling stops preserving gauge orbits.",
+     "evidence": []},
+    {"id": "c_8d_junction", "status": "unknown",
+     "text": "Which junction conditions are correct at a degenerate signature change: vanishing extrinsic curvature (Ellis et al., Hayward) or the weaker conditions argued by Dray, Hellaby and Manogue.",
+     "evidence": []},
+    {"id": "c_8d_hh", "status": "supported",
+     "text": "The minimal model reproduces the Hartle–Hawking construction and so fails T4: it adds no prediction until a TLT element changes the matching.",
+     "evidence": [{"kind": "derivation", "outcome": "pass", "ref": "Chat review, 26 Oct 2026", "detail": "Same matched geometry (half 4-sphere glued to de Sitter at its throat)."}]},
+    {"id": "c_8d_observer", "status": "speculation",
+     "text": "Observation causes the signature transition.",
+     "evidence": []}
+   ],
+   "runs": [
+    {"kind": "external", "model": "ChatGPT (OpenAI)", "summary": "v0.2: cotangent-bundle 8D, symplectic form, observer bridge as a record map; v0.3.1: signature-transition audit gates; v0.4: scale factor, junction limit a′/√|F| → 0, flat-slice vacuum no-go, Lorentzian-only bridge."},
+    {"kind": "external", "model": "claude-opus-5-5", "summary": "Reviews: signature choice decides whether three time vectors are space; F alone is gauge without a scale factor; lapse has no dynamics in GR; regularised constraint makes the Euclidean phase classically forbidden; closed slices give the no-boundary instanton."}
+   ]
+  },
+  {
+   "id": "t_tlt_check1",
+   "title": "Check 1 — qubit purity sweep",
+   "project": "Thin Line Theory",
+   "question": "Does a qubit's evolution depend on its entropy (purity), against standard quantum mechanics?",
+   "source_revision": "",
+   "next_test": "Derive the size of the predicted deviation as a function of purity, so the sweep has a number to hit.",
+   "notes": "Priority test for TLT. The linear T6 machinery describes the standard-QM null model; see task t_tlt_t6.",
+   "claims": [
+    {"id": "c_c1_main", "status": "hypothesis",
+     "text": "Qubit evolution depends on entropy (purity) beyond what standard quantum mechanics predicts.",
+     "test": "Sweep purity on a qubit platform with a declared measurement set and compare with the standard-QM null model.",
+     "evidence": []},
+    {"id": "c_c1_size", "status": "unknown",
+     "text": "The predicted size of the deviation, as a function of purity.",
+     "evidence": []}
+   ]
+  },
+  {
+   "id": "t_tlt_temporal",
+   "title": "Temporal substrate and cosmological transition (parked)",
+   "project": "Thin Line Theory",
+   "status": "parked",
+   "question": "Can a substrate with no assumed clock produce temporal order and a cosmological prediction a matched conventional model can't?",
+   "source_revision": "Scaffold of Existence; time crystals §8; Big Bang mechanism; stress-test framework v0.1; hexagonal substrate v0.2; tachyon note (25-26 Oct 2026)",
+   "next_test": "Reopen only when a substrate law derives the amplitude and frequency of a primordial-power-spectrum feature, or a defensible upper bound.",
+   "notes": "Parked 26 Oct 2026 by Marek's decision: not part of the TLT core. Prefer the primordial-standard-clock template over a pure log oscillation if it reopens.",
+   "claims": [
+    {"id": "c_tc_drive", "status": "supported",
+     "text": "Discrete time crystals need a periodic drive, so they presuppose an external clock and can't be the origin of time.",
+     "evidence": [{"kind": "derivation", "outcome": "pass", "ref": "Chat review, 26 Oct 2026", "detail": "The drive period sets the time reference the oscillation is measured against."}]},
+    {"id": "c_tc_nogo", "status": "supported",
+     "text": "No equilibrium or ground-state time crystal exists with local interactions (Bruno 2013; Watanabe–Oshikawa 2015).",
+     "evidence": [{"kind": "derivation", "outcome": "pass", "ref": "Bruno 2013; Watanabe & Oshikawa 2015 (cited from memory, not opened)", "detail": "No-go theorems for spontaneous time-translation breaking in equilibrium."}]},
+    {"id": "c_tc_honeycomb", "status": "established",
+     "text": "Nearest-neighbour Kuramoto oscillators on a periodic honeycomb lattice show no global phase order: |Z| falls as N^(−1/2), leaving finite correlated clusters.",
+     "evidence": [
+      {"kind": "external_report", "outcome": "pass", "ref": "ChatGPT simulation, 26 Oct 2026", "detail": "|Z| from 0.451 (72 nodes) to 0.079 (2,048 nodes), 8 seeds; parameters not recorded in the report."},
+      {"kind": "check", "outcome": "pass", "ref": "research_checks/kuramoto_honeycomb.py", "detail": "Independent rerun, K = 1, σ = 1, Heun, T = 200, 4 seeds: |Z| 0.464 → 0.077, log-log slope −0.55, |Z|·√N between 3.1 and 3.9 (results/kuramoto_honeycomb.json)."}]},
+    {"id": "c_tc_inflation", "status": "supported",
+     "text": "The double-well potential V = λ/4 (φ² − v²)² adds nothing beyond standard inflation: ΔV = λv⁴/4 released by rolling from φ = 0 is the new-inflation mechanism.",
+     "evidence": [{"kind": "derivation", "outcome": "pass", "ref": "Stress-test framework v0.1, §3", "detail": "V(0) = λv⁴/4, V(±v) = 0."}]},
+    {"id": "c_tc_planck", "status": "established",
+     "text": "Planck 2018 finds no evidence for logarithmic or linear oscillatory features in the primordial spectrum within the searched ranges; it is a constraint, not a blanket exclusion.",
+     "evidence": [{"kind": "source", "outcome": "pass", "ref": "https://resolver.caltech.edu/CaltechAUTHORS:20190925-124312083", "detail": "Planck 2018 results X, abstract read 26 Oct 2026."}]},
+    {"id": "c_tc_clock", "status": "speculation",
+     "text": "A TLT substrate transition could leave a primordial-standard-clock signal with a derivable frequency and amplitude.",
+     "evidence": []}
+   ],
+   "runs": [
+    {"kind": "external", "model": "ChatGPT (OpenAI)", "summary": "Drafted the information scaffold, time-crystal substrate, Big Bang mechanism, stress-test register T1–T8, hexagonal network v0.2, tachyon note; ran the honeycomb Kuramoto diagnostic."},
+    {"kind": "external", "model": "claude-opus-5-5", "summary": "Reviews: time crystals presuppose a drive; double-well is inflation; Kuramoto equation fails T1; 2D lattice below the synchronisation dimension; fixed lattice breaks Lorentz invariance; observability subspace answers the hidden-mode question."}
+   ]
+  }
+ ]
+}

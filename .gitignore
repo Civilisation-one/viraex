@@ -5,4 +5,5 @@ usage.json
 __pycache__/
 .env
 reasoner.json
+research.json
 tests/_tmp_data/
