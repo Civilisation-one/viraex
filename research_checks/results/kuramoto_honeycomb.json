@@ -1,0 +1,76 @@
+{
+ "check": "honeycomb Kuramoto rerun",
+ "parameters": {
+  "K": 1.0,
+  "sigma": 1.0,
+  "dt": 0.05,
+  "T": 200.0,
+  "seeds": 4,
+  "integrator": "Heun",
+  "average": "last quarter of the run"
+ },
+ "rows": [
+  {
+   "L": 6,
+   "N": 72,
+   "mean_Z": 0.464,
+   "se": 0.0447,
+   "Z_sqrtN": 3.937,
+   "random_phase_Z": 0.1044
+  },
+  {
+   "L": 8,
+   "N": 128,
+   "mean_Z": 0.3347,
+   "se": 0.0406,
+   "Z_sqrtN": 3.787,
+   "random_phase_Z": 0.0783
+  },
+  {
+   "L": 12,
+   "N": 288,
+   "mean_Z": 0.1953,
+   "se": 0.0215,
+   "Z_sqrtN": 3.315,
+   "random_phase_Z": 0.0522
+  },
+  {
+   "L": 16,
+   "N": 512,
+   "mean_Z": 0.1378,
+   "se": 0.0177,
+   "Z_sqrtN": 3.118,
+   "random_phase_Z": 0.0392
+  },
+  {
+   "L": 24,
+   "N": 1152,
+   "mean_Z": 0.096,
+   "se": 0.0096,
+   "Z_sqrtN": 3.258,
+   "random_phase_Z": 0.0261
+  },
+  {
+   "L": 32,
+   "N": 2048,
+   "mean_Z": 0.0771,
+   "se": 0.006,
+   "Z_sqrtN": 3.488,
+   "random_phase_Z": 0.0196
+  }
+ ],
+ "zero_coupling": [
+  {
+   "N": 128,
+   "mean_Z": 0.0749
+  },
+  {
+   "N": 512,
+   "mean_Z": 0.0419
+  }
+ ],
+ "loglog_slope": -0.547,
+ "Z_sqrtN_spread_N_ge_128": 1.215,
+ "failures": [],
+ "outcome": "pass"
+}

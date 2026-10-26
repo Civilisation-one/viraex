@@ -3,8 +3,9 @@
 
 Serves the phone chat app and acts as a small AI gateway:
   * chats with model "vireax" (or any model no provider claims) go to VIREÁX
-  * chats with a provider's model go straight to that provider, using the
-    API key stored here (Anthropic, OpenAI, Google Gemini, Mistral, xAI, DeepSeek)
+  * chats with a provider's model go through the MKONE router (civ-intelligence-layer) with that
+    model as a route hint; with "router_only" switched off they go straight to the provider,
+    using the API key stored here (Anthropic, OpenAI, Google Gemini, Mistral, xAI, DeepSeek)
   * every response is metered into a token + cost ledger
   * budgets (per provider and overall, daily and monthly) and a per-request
     cap are enforced before a request is sent; a stop switch pauses everything
@@ -42,6 +43,10 @@ Endpoints
   GET/POST /reason/memory          approved memory + pending proposals (approve/reject/edit/delete)
   GET  /reason/export              memory and benchmarks as JSON
   GET/POST /reason/bench           benchmarks with frozen rules, baseline and calibration
+  GET  /research                   research tasks (Research Mode)
+  GET  /research/task?id=…         one task: claims, evidence, runs
+  GET  /research/report?id=…       the task's report as Markdown
+  POST /research                   create/update tasks, claims, evidence and runs; import a seed
 """
 import datetime as dt
 import json
@@ -59,6 +64,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import reasoner
+import research
 import tools
 import fast
 
@@ -84,6 +90,7 @@ DATA = Path(os.environ.get("DATA_DIR", HERE))
 CONFIG_FILE = DATA / "console.json"
 USAGE_FILE = Path(os.environ.get("USAGE_FILE", DATA / "usage.json"))
 REASONER_FILE = DATA / "reasoner.json"
+RESEARCH_FILE = DATA / "research.json"
 
 PROVIDERS = ["anthropic", "openai", "google", "mistral", "xai", "deepseek"]
 NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google Gemini",
@@ -170,7 +177,7 @@ class Config:
         d.setdefault("global", {})
         g = d["global"]
         for k, v in {"paused": False, "daily_limit": None, "monthly_limit": None,
-                     "request_limit": None, "max_output": 4096}.items():
+                     "request_limit": None, "max_output": 4096, "router_only": True}.items():
             g.setdefault(k, v)
         d.setdefault("providers", {})
         for p in PROVIDERS:
@@ -218,7 +225,7 @@ class Config:
         with self.lock:
             g = self.data["global"]
             for k, v in (patch.get("global") or {}).items():
-                if k == "paused":
+                if k in ("paused", "router_only"):
                     g[k] = bool(v)
                 elif k in ("daily_limit", "monthly_limit", "request_limit"):
                     g[k] = limit(v)
@@ -551,6 +558,7 @@ def test_provider(provider):
 
 # ---------------------------------------------------------------- reasoning (via civ-intelligence-layer)
 REASON_STORE = reasoner.Store(REASONER_FILE)
+RESEARCH = research.Store(RESEARCH_FILE)
 ORCH = reasoner.Orchestrator(os.environ.get("ORCH_URL", ""), os.environ.get("ORCH_TOKEN", ""))
 ACTOR_ID = os.environ.get("VIREAX_ACTOR_ID", "console-owner")
 ROUTER = fast.RouterClient(os.environ.get("ROUTER_URL", "http://127.0.0.1:8700"), os.environ.get("ROUTER_TOKEN", ""))
@@ -759,6 +767,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(REASON_STORE.export(), indent=1, ensure_ascii=False),
                               "application/json; charset=utf-8",
                               {"Content-Disposition": 'attachment; filename="vireax-memory.json"'})
+        if path.startswith("/research"):
+            if not self._authed():
+                return self._deny()
+            q = urllib.parse.parse_qs(url.query)
+            tid = (q.get("id") or [""])[0]
+            try:
+                if path == "/research":
+                    return self._json(200, {"tasks": RESEARCH.summary(), "statuses": research.STATUSES,
+                                            "status_names": research.STATUS_NAMES,
+                                            "evidence_kinds": research.EVIDENCE_KINDS,
+                                            "evidence_names": research.EVIDENCE_NAMES,
+                                            "seeds": sorted(x.stem for x in research.SEED_DIR.glob("*.json"))})
+                if path == "/research/task":
+                    return self._json(200, RESEARCH.task(tid))
+                if path == "/research/report":
+                    text = RESEARCH.report(tid)
+                    extra = ({"Content-Disposition": f'attachment; filename="{tid}-report.md"'}
+                             if (q.get("download") or [""])[0] == "1" else None)
+                    return self._send(200, text.encode("utf-8"), "text/markdown; charset=utf-8", extra)
+            except KeyError as e:
+                return self._json(404, {"error": str(e).strip("'")})
         if path == "/healthz":
             return self._json(200, {"ok": True, "upstream": UPSTREAM})
         if path.startswith("/api/"):
@@ -813,6 +842,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": str(e).strip("'")})
             except (ValueError, TypeError) as e:
                 return self._json(400, {"error": str(e)})
+        if path == "/research":
+            if not self._authed():
+                return self._deny()
+            try:
+                return self._json(200, RESEARCH.act(json.loads(self._body() or b"{}")))
+            except KeyError as e:
+                return self._json(404, {"error": str(e).strip("'")})
+            except (ValueError, TypeError) as e:
+                return self._json(400, {"error": str(e)})
         if path == "/usage/reset":
             if not self._authed(allow_bearer=True):
                 return self._deny()
@@ -848,6 +886,9 @@ class Handler(BaseHTTPRequestHandler):
         reason = budget_block(provider, est_cost)
         if reason:
             return self._json(429, {"error": reason})
+        if provider != "other" and CONFIG.data["global"].get("router_only", True):
+            # Civilisation.One rule: provider calls go through the MKONE router, not straight to the provider.
+            return self._routed_provider(req, provider, model, est_cost, max_out)
         if not direct:   # VIREÁX, or a provider model with no key stored here
             n = 0
             if REASON_STORE.settings().get("memory_in_chat", True) and isinstance(req.get("messages"), list):
@@ -950,10 +991,17 @@ class Handler(BaseHTTPRequestHandler):
         reason = budget_block("other", budget)   # global limits; the router enforces per-provider ones
         if reason:
             return self._json(429, {"error": reason}) if not stream else self._sse_start() or self._sse_end({"error": reason})
+        task_id = str(req.get("vx_research") or "")
+        if task_id and not RESEARCH.exists(task_id):
+            return self._json(404, {"error": "That research task no longer exists. Pick another under Settings → Research."})
         try:
             request, notes = reasoner.build_request(msgs, settings, REASON_STORE.approved_memory(), ACTOR_ID)
         except Exception as e:
             return self._json(400, {"error": f"Couldn't build the reasoning request: {e}"})
+        if task_id:
+            # Research Mode is read-only: the task's question and current claims go in as context; nothing runs.
+            ctx = RESEARCH.context_for(task_id)
+            request["user_instructions"] = (request.get("user_instructions", "") + "\n\n" + ctx).strip()
         if stream:
             self._sse_start()
 
@@ -999,6 +1047,13 @@ class Handler(BaseHTTPRequestHandler):
 
         proposals = REASON_STORE.propose(result.get("memory_proposals"), source=(result.get("task") or {}).get("claim", "")[:120])
         trace = reasoner.trace_from(result, proposals, notes)
+        if task_id:
+            question = next((m.get("content") for m in reversed(msgs) if m.get("role") == "user"), "")
+            try:
+                run = RESEARCH.record_reason_run(task_id, question, result)
+                trace["research"] = {"task": task_id, "run": run["id"]}
+            except KeyError:
+                trace["research"] = {"task": task_id, "error": "task was deleted during the run; not recorded"}
         if not stream:
             return self._json(200, {"model": reasoner.MODEL_ID, "provider": "vireax-reason",
                                     "choices": [{"message": {"role": "assistant", "content": result["answer"]}}],
@@ -1054,6 +1109,16 @@ class Handler(BaseHTTPRequestHandler):
                                                        settings, ACTOR_ID, max_out)
         except ValueError as e:
             return fail(400, str(e))
+        return self._router_reply(request, stream, n_mem, notes)
+
+    def _router_reply(self, request, stream, n_mem, notes):
+        """Send one c1.router.v1 request, meter it, and answer in the chat format the app reads."""
+        def fail(code, msg):
+            if stream:
+                self._sse_open({})
+                return self._sse_end({"error": msg})
+            return self._json(code, {"error": msg})
+
         try:
             out = ROUTER.route(request)
         except fast.RouterError as e:
@@ -1086,6 +1151,32 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._sse_end({"choices": [{"delta": {}, "finish_reason": "stop"}],
                        "usage": {"prompt_tokens": inp, "completion_tokens": outp}})
+
+    # -- a provider's model, sent through the MKONE router instead of straight to the provider
+    def _routed_provider(self, req, provider, model, est_cost, max_out):
+        stream = bool(req.get("stream"))
+        if not ROUTER.configured:
+            msg = (f"{NAMES[provider]} chats go through the MKONE router (civ-intelligence-layer), and the Console "
+                   "isn't connected to it. Start the router and set ROUTER_TOKEN, or turn off "
+                   "\"Send provider chats through the MKONE router\" under Settings → Providers.")
+            if stream:
+                self._sse_open({})
+                return self._sse_end({"error": msg})
+            return self._json(503, {"error": msg})
+        cap = CONFIG.data["global"].get("request_limit")
+        max_cost = max(0.05, est_cost * 2)
+        if cap:
+            max_cost = min(max_cost, float(cap))
+        settings = REASON_STORE.settings()
+        try:
+            request = fast.build_direct_request(req.get("messages"), ACTOR_ID, max_out, provider, model,
+                                                settings.get("data_class", "internal"), max_cost)
+        except ValueError as e:
+            if stream:
+                self._sse_open({})
+                return self._sse_end({"error": str(e)})
+            return self._json(400, {"error": str(e)})
+        return self._router_reply(request, stream, 0, ["routed through the MKONE router"])
 
     # -- VIREÁX with the run_command tool (local Ollama)
     def _ollama_agent(self, req, roots, extra_headers):

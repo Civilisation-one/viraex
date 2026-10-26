@@ -1,0 +1,38 @@
+{
+ "check": "TLT signature change, minimal model",
+ "results": {
+  "flat_lorentzian_H": 0.5,
+  "flat_junction_possible_for_positive_lambda": false,
+  "ell": 2.0,
+  "closed_lorentzian_friedmann_residual": 8.948397578478762e-11,
+  "closed_euclidean_friedmann_residual": 1.683875261448975e-11,
+  "closed_lorentzian_acceleration_residual": 4.849398491102441e-08,
+  "closed_euclidean_acceleration_residual": 3.458514136189805e-08,
+  "junction_a_lorentzian": 2.0,
+  "junction_a_euclidean": 2.0,
+  "junction_da_lorentzian": 0.0,
+  "junction_da_euclidean": 0.0,
+  "continuous_lapse_K_proxy": [
+   0.010541124248542309,
+   0.000333333360913457,
+   1.0539522072667258e-05,
+   4.440892098500626e-07
+  ],
+  "regularised_constraint": {
+   "-0.5": {
+    "p_s^2": 0.625,
+    "real_p_s": true
+   },
+   "0.0": {
+    "p_s^2": -0.0,
+    "real_p_s": true
+   },
+   "0.5": {
+    "p_s^2": -0.625,
+    "real_p_s": false
+   }
+  }
+ },
+ "failures": [],
+ "outcome": "pass"
+}

@@ -344,8 +344,10 @@ button { cursor: pointer; }
   padding-left: max(12px, env(safe-area-inset-left, 0px));
   padding-right: max(12px, env(safe-area-inset-right, 0px));
 }
+.tabs { overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
 .tabs button {
-  flex: 1; padding: 11px 6px 10px; border: 0; background: none; color: var(--muted);
+  flex: 1 0 auto; white-space: nowrap; padding: 11px 8px 10px; border: 0; background: none; color: var(--muted);
   font: 500 14px/1 var(--body); border-bottom: 2px solid transparent; margin-bottom: -1px;
 }
 .tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
@@ -508,6 +510,31 @@ button { cursor: pointer; }
 .stats b { font: 600 17px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
 .stats small { font: 11px/1.3 var(--mono); color: var(--muted); }
 .verdict { font: 500 12.5px/1.3 var(--mono); }
+
+/* research mode */
+.badge.established { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.badge.supported { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.badge.model_reviewed, .badge.hypothesis { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.badge.contradicted { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, transparent); }
+.xcard { cursor: pointer; text-align: left; font: inherit; color: inherit; width: 100%; }
+.xcard:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.xcounts { display: flex; flex-wrap: wrap; gap: 6px; }
+.xmeta { font: 12px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.claims { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.claims > li { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 10px 12px; display: grid; gap: 6px; font-size: 14px; }
+.claims details summary { font: 12px/1.4 var(--mono); color: var(--muted); cursor: pointer; }
+.claims .ev { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+.claims .ev li { margin-bottom: 4px; }
+.xform { display: grid; gap: 8px; margin-top: 6px; }
+.xform select, .xform input, .xform textarea { width: 100%; }
+.report { margin: 0; padding: 10px 12px; max-height: 420px; overflow: auto; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 10px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.xhead { display: flex; align-items: center; gap: 10px; }
+.xhead h3 { margin: 0; flex: 1; font: 600 16px/1.25 var(--body); min-width: 0; }
+.xhead .btn { flex: 1; }
+.xhead select { flex: none; width: auto; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); font: 16px var(--body); }
+.xform details { border-top: 1px solid var(--line); padding-top: 8px; }
 .verdict.improved { color: var(--ok); } .verdict.regressed { color: var(--bad); }
 .recs { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
 .recs li { padding-block: 8px; border-top: 1px solid var(--line); display: grid; gap: 4px; font-size: 13.5px; }
@@ -579,6 +606,7 @@ button { cursor: pointer; }
     <button type="button" role="tab" id="tb-providers" data-tab="providers" aria-selected="false">Providers</button>
     <button type="button" role="tab" id="tb-spending" data-tab="spending" aria-selected="false">Spending</button>
     <button type="button" role="tab" id="tb-reasoner" data-tab="reasoner" aria-selected="false">Reasoner</button>
+    <button type="button" role="tab" id="tb-research" data-tab="research" aria-selected="false">Research</button>
   </nav>
   <div class="page-body">
 
@@ -644,6 +672,8 @@ button { cursor: pointer; }
     </div>
 
     <div class="tab" id="tab-providers" role="tabpanel" hidden>
+      <div class="toggle"><span>Send provider chats through the MKONE router</span><label class="switch"><input type="checkbox" id="gRouter" aria-label="Send provider chats through the MKONE router"><span></span></label></div>
+      <p class="hint" id="gRouterHint">On: chats with a provider's model go to civ-intelligence-layer with that model as a route hint, so policy, budgets and receipts apply. Off: the Console calls the provider directly with the key below.</p>
       <p class="test-out" style="margin:0">Keys are stored on the console server (notyour), never on this phone. Only the last four characters are shown.</p>
       <div id="provCards" style="display:grid;gap:12px"></div>
     </div>
@@ -768,6 +798,28 @@ button { cursor: pointer; }
       <div class="test-out" id="bOut"></div>
     </div>
 
+    <div class="tab" id="tab-research" role="tabpanel" hidden>
+      <p class="hint">Research Mode keeps each question with its claims, evidence and runs. It is read-only: it never runs commands or changes your repositories. Only a confirmed source or a passing executed check can make a claim <b>Established</b>; model agreement alone stays <b>Model-reviewed only</b>.</p>
+      <div class="field"><label for="xActive">Attach reasoning chats to</label>
+        <select id="xActive"><option value="">No research task</option></select>
+        <small>Chats with <code>vireax-reason</code> then get the task's question and claims as context, and each run is recorded in the task with its models, receipts and objections.</small></div>
+      <div id="xList" style="display:grid;gap:12px"></div>
+      <div id="xDetail" hidden style="display:grid;gap:14px"></div>
+      <div id="xNewWrap">
+        <details class="pcard"><summary>New research task</summary>
+          <div class="xform">
+            <div class="field"><label for="xTitle">Title</label><input id="xTitle" type="text" placeholder="e.g. Does purity change qubit decay?"></div>
+            <div class="field"><label for="xProject">Project</label><input id="xProject" type="text" placeholder="e.g. Thin Line Theory"></div>
+            <div class="field"><label for="xQuestion">Question</label><textarea id="xQuestion"></textarea></div>
+            <div class="field"><label for="xRev">Source revision</label><input id="xRev" type="text" placeholder="document version or commit"></div>
+            <div class="sheet-actions"><button class="btn primary" id="xCreate" type="button">Create task</button></div>
+          </div>
+        </details>
+        <div class="sheet-actions" id="xSeeds" style="margin-top:12px"></div>
+      </div>
+      <div class="test-out" id="xOut"></div>
+    </div>
+
   </div>
 </section>
 
@@ -816,6 +868,7 @@ button { cursor: pointer; }
     system: "",
     token: "",
     stream: true,
+    research: "",
   };
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
@@ -937,6 +990,8 @@ button { cursor: pointer; }
         ${s.data && ["mirror", "critic", "evidence", "decision", "training"].includes(s.stage) ? `<details><summary>${esc(s.name)} output</summary>${jsonBlock(s.data)}</details>` : ""}</li>`).join("")}</ul></div>`);
     }
     if (t.separation) parts.push(`<p class="meta" style="margin:0">${esc(t.separation)}</p>`);
+    if (t.research) parts.push(`<p class="meta" style="margin:0">${t.research.error ? esc(t.research.error)
+      : "Recorded in research task " + esc(String(t.research.task)) + " as run " + esc(String(t.research.run)) + "."}</p>`);
     let html = `<details class="trace"><summary>${summary}</summary><div class="tbody">${parts.join("")}</div></details>`;
     const props = t.proposals || [];
     if (props.length) {
@@ -1114,7 +1169,8 @@ button { cursor: pointer; }
     ctrl = new AbortController();
     const res = await fetch(cfg.endpoint, {
       method: "POST", headers: headers(), signal: ctrl.signal,
-      body: JSON.stringify({ model: cfg.model, messages: payload, stream: !!cfg.stream, temperature: Number(cfg.temp), max_tokens: Number(cfg.reserve) || undefined }),
+      body: JSON.stringify({ model: cfg.model, messages: payload, stream: !!cfg.stream, temperature: Number(cfg.temp), max_tokens: Number(cfg.reserve) || undefined,
+        vx_research: isReason() && cfg.research ? cfg.research : undefined }),
     });
     if (!res.ok) {
       let detail = "";
@@ -1318,6 +1374,7 @@ button { cursor: pointer; }
   function renderProviders() {
     const wrap = $("provCards");
     if (!server) { wrap.innerHTML = `<p class="test-out">Couldn't reach the console server.</p>`; return; }
+    $("gRouter").checked = server.global.router_only !== false;
     wrap.innerHTML = PROVIDERS.map(([p, name]) => {
       const row = server.providers[p];
       return `<article class="pcard${row.enabled ? "" : " off"}" data-p="${p}">
@@ -1458,8 +1515,9 @@ button { cursor: pointer; }
   let liveTimer = null;
   function showTab(name) {
     document.querySelectorAll(".tabs [data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
-    ["chat", "providers", "spending", "reasoner"].forEach((t) => { $("tab-" + t).hidden = t !== name; });
+    ["chat", "providers", "spending", "reasoner", "research"].forEach((t) => { $("tab-" + t).hidden = t !== name; });
     if (name === "providers") renderProviders();
+    if (name === "research") loadResearch();
     if (name === "reasoner") loadReasoner();
     if (name === "spending") renderSpending(true);
     try { sessionStorage.setItem("vx.tab", name); } catch {}
@@ -1528,6 +1586,193 @@ button { cursor: pointer; }
       out.textContent = "No response: " + (e.message || e);
     }
   };
+
+  $("gRouter").onchange = async (e) => {
+    try {
+      server = await api("/config", { method: "POST", body: { global: { router_only: e.target.checked } } });
+      flash(e.target.checked ? "Provider chats go through the router" : "Provider chats go direct");
+    } catch (err) { e.target.checked = !e.target.checked; $("gRouterHint").textContent = "Not saved: " + err.message; }
+  };
+
+  // ---- research mode: tasks, claims with evidence, runs, reports ----
+  let xmeta = null, xtask = null;
+  const xName = (st) => (xmeta && xmeta.status_names[st]) || st;
+  const xBadge = (st) => `<span class="badge ${esc(st)}">${esc(xName(st))}</span>`;
+  const xDate = (ts) => new Date((ts || 0) * 1000).toISOString().slice(0, 10);
+  async function loadResearch() {
+    try {
+      xmeta = await api("/research");
+      renderResearchList();
+      if (xtask) await openTask(xtask.id);
+      $("xOut").textContent = "";
+    } catch (err) { $("xOut").textContent = err.message; }
+  }
+  function renderResearchList() {
+    const tasks = xmeta.tasks;
+    if (cfg.research && !tasks.some((t) => t.id === cfg.research)) { cfg.research = ""; store.set("vx.cfg", cfg); }
+    $("xActive").innerHTML = `<option value="">No research task</option>` + tasks.filter((t) => t.status !== "closed")
+      .map((t) => `<option value="${esc(t.id)}"${t.id === cfg.research ? " selected" : ""}>${esc(t.title)}</option>`).join("");
+    $("xList").innerHTML = tasks.length ? tasks.map((t) => `<button type="button" class="bcard xcard" data-xopen="${esc(t.id)}">
+        <div class="xhead"><h3>${esc(t.title)}</h3><span class="tag${t.status === "open" ? " ok" : ""}">${esc(t.status)}</span></div>
+        <div class="xmeta">${esc(t.project || "No project")} · ${t.claims} claim${t.claims === 1 ? "" : "s"} · ${t.runs} run${t.runs === 1 ? "" : "s"} · updated ${xDate(t.updated)}${t.id === cfg.research ? " · attached to reasoning chats" : ""}</div>
+        ${Object.keys(t.by_status).length ? `<div class="xcounts">${xmeta.statuses.filter((st) => t.by_status[st]).map((st) => `<span>${xBadge(st)}${t.by_status[st]}</span>`).join("")}</div>` : ""}
+        ${t.next_test ? `<div class="xmeta">Next test: ${esc(t.next_test)}</div>` : ""}</button>`).join("")
+      : `<p class="hint">No research tasks yet. Create one below${xmeta.seeds.includes("tlt") ? " or load the TLT workspace" : ""}.</p>`;
+    const have = new Set(tasks.map((t) => t.id));
+    $("xSeeds").innerHTML = xmeta.seeds.map((sd) => `<button class="btn" type="button" data-xseed="${esc(sd)}">${sd === "tlt" ? "Load TLT workspace" : "Load " + esc(sd)}</button>`).join("");
+    $("xSeeds").hidden = !xmeta.seeds.length || (xmeta.seeds.length === 1 && xmeta.seeds[0] === "tlt" && have.has("t_tlt_t6"));
+    $("xList").hidden = $("xNewWrap").hidden = !!xtask;
+    $("xDetail").hidden = !xtask;
+  }
+  async function openTask(id) {
+    try { xtask = await api("/research/task?id=" + encodeURIComponent(id)); renderTask(); }
+    catch (err) { xtask = null; renderResearchList(); $("xOut").textContent = err.message; }
+  }
+  function claimHTML(c) {
+    const ev = c.evidence || [];
+    const opts = xmeta.statuses.map((st) => `<option value="${st}"${st === c.status ? " selected" : ""}>${esc(xName(st))}</option>`).join("");
+    const kinds = xmeta.evidence_kinds.map((k) => `<option value="${k}">${esc(xmeta.evidence_names[k])}</option>`).join("");
+    return `<li data-claim="${esc(c.id)}">
+      <div>${xBadge(c.status)}${esc(c.text)}</div>
+      ${c.test ? `<div class="xmeta">Would settle it: ${esc(c.test)}</div>` : ""}
+      ${c.review_families && c.review_families.length ? `<div class="xmeta">Model families reviewing: ${esc(c.review_families.join(", "))}${c.review_families.length === 1 ? " (counts as one review)" : ""}</div>` : ""}
+      <details><summary>Evidence (${ev.length}) · change status</summary>
+        ${ev.length ? `<ul class="ev">${ev.map((e) => `<li><span class="badge ${e.outcome === "pass" ? "match" : e.outcome === "fail" ? "error" : "unresolved"}">${esc(e.outcome)}</span>${esc(xmeta.evidence_names[e.kind] || e.kind)}${e.ref ? ": <code>" + esc(e.ref) + "</code>" : ""}${e.model ? " · " + esc(e.model) + " (" + esc(e.family) + ")" : ""}
+          ${e.detail ? `<div class="xmeta">${esc(e.detail)}</div>` : ""}</li>`).join("")}</ul>` : `<p class="xmeta">No evidence yet.</p>`}
+        <div class="xform">
+          <div class="field"><label>Status</label><select data-k="status">${opts}</select></div>
+          <div class="sheet-actions"><button class="btn" type="button" data-xact="set_status">Set status</button>
+            <button class="btn danger" type="button" data-xact="delete_claim">Delete claim</button></div>
+          <details><summary>Add evidence</summary><div class="xform">
+          <div class="field"><label>Kind</label><select data-k="kind">${kinds}</select></div>
+          <div class="field"><label>Outcome</label><select data-k="outcome"><option value="pass">Pass / supports</option><option value="fail">Fail / goes against</option><option value="inconclusive">Inconclusive</option></select></div>
+          <div class="field"><label>Reference (script, test, link or document)</label><input data-k="ref" type="text" autocapitalize="off" spellcheck="false"></div>
+          <div class="field"><label>Model (for a model review)</label><input data-k="model" type="text" autocapitalize="off" spellcheck="false" placeholder="e.g. anthropic/claude-opus-5-5"></div>
+          <div class="field"><label>What it showed</label><textarea data-k="detail"></textarea></div>
+          <div class="sheet-actions"><button class="btn" type="button" data-xact="add_evidence">Add evidence</button></div>
+          </div></details>
+        </div>
+      </details></li>`;
+  }
+  function renderTask() {
+    const t = xtask;
+    renderResearchList();
+    const order = xmeta.statuses;
+    const claims = [...t.claims].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+    const runs = [...t.runs].reverse();
+    $("xDetail").innerHTML = `
+      <div class="xhead"><button class="btn" type="button" data-xact="back">‹ All tasks</button>
+        <select data-k="task_status" aria-label="Task status">${["open", "parked", "closed"].map((x) => `<option${x === t.status ? " selected" : ""}>${x}</option>`).join("")}</select></div>
+      <div class="bcard"><h3>${esc(t.title)}</h3>
+        <div class="xmeta">${esc(t.project || "No project")}${t.source_revision ? " · " + esc(t.source_revision) : ""}</div>
+        ${t.question ? `<p style="margin:0">${esc(t.question)}</p>` : ""}
+        ${t.next_test ? `<div class="xmeta">Cheapest decisive next test: ${esc(t.next_test)}</div>` : ""}
+        ${t.notes ? `<div class="xmeta">${esc(t.notes)}</div>` : ""}
+        ${(t.links || []).map((l) => `<div class="xmeta"><a href="${esc(l)}" target="_blank" rel="noopener">${esc(l)}</a></div>`).join("")}
+        <div class="sheet-actions">
+          <button class="btn primary" type="button" data-xact="attach">${cfg.research === t.id ? "Attached to reasoning chats" : "Use for reasoning chats"}</button>
+          <button class="btn" type="button" data-xact="report">Show report</button>
+          <button class="btn" type="button" data-xact="download">Download report</button></div>
+        <details><summary>Edit task</summary><div class="xform">
+          <div class="field"><label>Title</label><input data-k="title" type="text" value="${esc(t.title)}"></div>
+          <div class="field"><label>Question</label><textarea data-k="question">${esc(t.question || "")}</textarea></div>
+          <div class="field"><label>Source revision</label><input data-k="source_revision" type="text" value="${esc(t.source_revision || "")}"></div>
+          <div class="field"><label>Cheapest decisive next test</label><textarea data-k="next_test">${esc(t.next_test || "")}</textarea></div>
+          <div class="field"><label>Notes</label><textarea data-k="notes">${esc(t.notes || "")}</textarea></div>
+          <div class="sheet-actions"><button class="btn" type="button" data-xact="update">Save task</button>
+            <button class="btn danger" type="button" data-xact="delete">Delete task</button></div></div></details>
+      </div>
+      <pre class="report" id="xReport" hidden></pre>
+      <h4 style="margin:0">Claims</h4>
+      ${claims.length ? `<ul class="claims">${claims.map(claimHTML).join("")}</ul>` : `<p class="hint">No claims yet.</p>`}
+      <details class="pcard"><summary>Add a claim</summary><div class="xform">
+        <div class="field"><label>Claim</label><textarea data-k="new_text"></textarea></div>
+        <div class="field"><label>Status</label><select data-k="new_status">${["unknown", "speculation", "hypothesis"].map((st) => `<option value="${st}">${esc(xName(st))}</option>`).join("")}</select>
+          <small>Higher statuses need evidence: add it after creating the claim.</small></div>
+        <div class="field"><label>Test that would settle it (needed for a hypothesis)</label><input data-k="new_test" type="text"></div>
+        <div class="sheet-actions"><button class="btn primary" type="button" data-xact="add_claim">Add claim</button></div></div></details>
+      <h4 style="margin:0">Runs</h4>
+      ${runs.length ? `<ul class="claims">${runs.map((r) => `<li><div><span class="badge">${esc(r.kind)}</span>${xDate(r.at)}${r.cost ? " · " + money(r.cost) : ""}${r.run_id ? " · " + esc(r.run_id) : ""}</div>
+          <div class="xmeta">${esc([...new Set((r.calls || []).map((c) => `${c.model || "–"} (${c.family})`))].join(", ") || "no model calls")}</div>
+          <div class="xmeta">${esc(r.independence || "")}</div>
+          ${(r.objections || []).filter((o) => o.status !== "answered").length ? `<div class="xmeta">${(r.objections || []).filter((o) => o.status !== "answered").length} objection(s) still standing</div>` : ""}
+          ${r.summary ? `<details><summary>${r.kind === "vireax-reason" ? "Answer" : "Summary"}</summary><div class="xmeta" style="white-space:pre-wrap">${esc(r.summary)}</div></details>` : ""}</li>`).join("")}</ul>`
+        : `<p class="hint">No runs yet. Attach this task, then chat with <code>vireax-reason</code>.</p>`}
+      <details class="pcard"><summary>Record work done elsewhere</summary><div class="xform">
+        <div class="field"><label>Model or person</label><input data-k="run_model" type="text" placeholder="e.g. ChatGPT (OpenAI), or leave empty"></div>
+        <div class="field"><label>What was done and found</label><textarea data-k="run_summary"></textarea></div>
+        <div class="sheet-actions"><button class="btn" type="button" data-xact="add_run">Record run</button></div></div></details>`;
+  }
+  async function xPost(body) {
+    const r = await api("/research", { method: "POST", body });
+    $("xOut").textContent = "";
+    return r;
+  }
+  async function reportText(id) {
+    const r = await fetch("/research/report?id=" + encodeURIComponent(id), { headers: { "X-Console-Token": cfg.token || "" }, cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.text();
+  }
+  $("xActive").onchange = (e) => { cfg.research = e.target.value; store.set("vx.cfg", cfg); flash(cfg.research ? "Reasoning chats attached" : "No research task attached"); if (xmeta) renderResearchList(); };
+  $("xList").addEventListener("click", (e) => { const b = e.target.closest("[data-xopen]"); if (b) openTask(b.dataset.xopen); });
+  $("xSeeds").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-xseed]"); if (!b) return;
+    b.disabled = true;
+    try { const r = await xPost({ action: "import", seed: b.dataset.xseed }); xmeta.tasks = r.tasks; renderResearchList();
+      flash(r.added.length ? `Loaded ${r.added.length} task${r.added.length === 1 ? "" : "s"}` : "Already loaded"); }
+    catch (err) { $("xOut").textContent = err.message; }
+    b.disabled = false;
+  });
+  $("xCreate").onclick = async () => {
+    try {
+      const t = await xPost({ action: "create", title: $("xTitle").value, project: $("xProject").value,
+        question: $("xQuestion").value, source_revision: $("xRev").value });
+      ["xTitle", "xProject", "xQuestion", "xRev"].forEach((id) => { $(id).value = ""; });
+      xmeta = await api("/research"); xtask = t; renderTask(); flash("Task created");
+    } catch (err) { $("xOut").textContent = err.message; }
+  };
+  $("xDetail").addEventListener("change", async (e) => {
+    if (e.target.dataset.k !== "task_status") return;
+    try { xtask = await xPost({ action: "update", id: xtask.id, status: e.target.value }); xmeta = await api("/research"); renderTask(); flash("Task " + e.target.value); }
+    catch (err) { $("xOut").textContent = err.message; }
+  });
+  $("xDetail").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-xact]"); if (!b) return;
+    const act = b.dataset.xact, t = xtask, li = b.closest("[data-claim]"), box = b.closest(".xform") || $("xDetail");
+    const val = (k) => { const el = box.querySelector(`[data-k="${k}"]`); return el ? el.value.trim() : ""; };
+    try {
+      if (act === "back") { xtask = null; return loadResearch(); }
+      if (act === "attach") { cfg.research = t.id; store.set("vx.cfg", cfg); flash("Reasoning chats attached"); return renderTask(); }
+      if (act === "report" || act === "download") {
+        const text = await reportText(t.id);
+        if (act === "report") { const pre = $("xReport"); pre.textContent = text; pre.hidden = false; pre.scrollIntoView({ block: "nearest" }); return; }
+        const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+        const a = document.createElement("a"); a.href = url; a.download = `${t.id}-report.md`; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2000); return;
+      }
+      if (act === "delete" || act === "delete_claim") {
+        if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Tap again to delete"; setTimeout(() => { delete b.dataset.armed; b.textContent = act === "delete" ? "Delete task" : "Delete claim"; }, 3000); return; }
+        if (act === "delete") { await xPost({ action: "delete", id: t.id }); if (cfg.research === t.id) { cfg.research = ""; store.set("vx.cfg", cfg); } xtask = null; flash("Task deleted"); return loadResearch(); }
+        xtask = await xPost({ action: "delete_claim", id: t.id, claim: li.dataset.claim }); return renderTask();
+      }
+      let body = null;
+      if (act === "update") body = { action: "update", id: t.id, title: val("title"), question: val("question"), source_revision: val("source_revision"), next_test: val("next_test"), notes: val("notes") };
+      if (act === "add_claim") body = { action: "add_claim", id: t.id, text: val("new_text"), status: val("new_status"), test: val("new_test") };
+      if (act === "set_status") body = { action: "set_status", id: t.id, claim: li.dataset.claim, status: val("status") };
+      if (act === "add_evidence") body = { action: "add_evidence", id: t.id, claim: li.dataset.claim, kind: val("kind"), outcome: val("outcome"), ref: val("ref"), model: val("model"), detail: val("detail") };
+      if (act === "add_run") body = { action: "add_run", id: t.id, kind: "external", model: val("run_model"), summary: val("run_summary") };
+      if (!body) return;
+      const open = li ? li.dataset.claim : null;
+      xtask = await xPost(body);
+      xmeta = await api("/research");
+      renderTask();
+      if (open) { const d = $("xDetail").querySelector(`[data-claim="${open}"] details`); if (d) d.open = true; }
+      flash({ update: "Task saved", add_claim: "Claim added", set_status: "Status set", add_evidence: "Evidence added", add_run: "Run recorded" }[act]);
+    } catch (err) {
+      $("xOut").textContent = err.message;
+      $("xOut").scrollIntoView({ block: "nearest" });
+    }
+  });
 
   // ---- reasoner settings, memory, benchmarks ----
   let rcfg = null;
