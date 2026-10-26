@@ -20,7 +20,7 @@ It runs on the machine that hosts VIREÁX and is reached from the phone over Tai
 ## Run it
 
 ```bash
-git clone https://github.com/CV1admin/viraex.git VIREAX
+git clone https://github.com/Civilisation-one/viraex.git VIREAX
 cd VIREAX
 VIREAX_URL=http://127.0.0.1:8000 python3 serve.py
 ```
@@ -30,7 +30,7 @@ On first start the server prints a **console token**. On the phone, open `http:/
 ### Windows
 
 ```powershell
-git clone https://github.com/CV1admin/viraex.git $HOME\VIREAX
+git clone https://github.com/Civilisation-one/viraex.git $HOME\VIREAX
 cd $HOME\VIREAX
 powershell -ExecutionPolicy Bypass -File deploy\windows\start.ps1           # try it in a window
 powershell -ExecutionPolicy Bypass -File deploy\windows\install-autostart.ps1   # as Administrator: start at sign-in
