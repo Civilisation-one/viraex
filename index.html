@@ -817,6 +817,21 @@ button { cursor: pointer; }
         </details>
         <div class="sheet-actions" id="xSeeds" style="margin-top:12px"></div>
       </div>
+      <div id="cvWrap" style="display:grid;gap:12px">
+        <h4 style="margin:0">Continuum ledger</h4>
+        <p class="hint">Every research change and reasoning run is written to an append-only ledger, hash-linked and signed with this Console's key. Each entry's state is the research data after the event, so edits made outside the app show up. A valid chain shows the record is intact; it doesn't show the content is true.</p>
+        <div class="test-out" id="cvReport">Loading…</div>
+        <div class="sheet-actions"><button class="btn" id="cvVerify" type="button">Verify chain</button>
+          <button class="btn" id="cvExport" type="button">Export ledger</button></div>
+        <ul class="claims" id="cvList"></ul>
+        <details class="pcard"><summary>Record an observation</summary><div class="xform">
+          <div class="field"><label for="cvKind">Kind</label><select id="cvKind"></select></div>
+          <div class="field"><label for="cvStatus">Status</label><select id="cvStatus"></select></div>
+          <div class="field"><label for="cvConf">Confidence (0–1, optional)</label><input id="cvConf" type="number" inputmode="decimal" min="0" max="1" step="0.05"></div>
+          <div class="field"><label for="cvContent">What you observed</label><textarea id="cvContent"></textarea>
+            <small>Only a digest of this text is kept, not the text itself.</small></div>
+          <div class="sheet-actions"><button class="btn primary" id="cvAdd" type="button">Record</button></div></div></details>
+      </div>
       <div class="test-out" id="xOut"></div>
     </div>
 
@@ -1603,7 +1618,7 @@ button { cursor: pointer; }
     try {
       xmeta = await api("/research");
       renderResearchList();
-      if (xtask) await openTask(xtask.id);
+      if (xtask) await openTask(xtask.id); else loadContinuum();
       $("xOut").textContent = "";
     } catch (err) { $("xOut").textContent = err.message; }
   }
@@ -1621,7 +1636,7 @@ button { cursor: pointer; }
     const have = new Set(tasks.map((t) => t.id));
     $("xSeeds").innerHTML = xmeta.seeds.map((sd) => `<button class="btn" type="button" data-xseed="${esc(sd)}">${sd === "tlt" ? "Load TLT workspace" : "Load " + esc(sd)}</button>`).join("");
     $("xSeeds").hidden = !xmeta.seeds.length || (xmeta.seeds.length === 1 && xmeta.seeds[0] === "tlt" && have.has("t_tlt_t6"));
-    $("xList").hidden = $("xNewWrap").hidden = !!xtask;
+    $("xList").hidden = $("xNewWrap").hidden = $("cvWrap").hidden = !!xtask;
     $("xDetail").hidden = !xtask;
   }
   async function openTask(id) {
@@ -1773,6 +1788,57 @@ button { cursor: pointer; }
       $("xOut").scrollIntoView({ block: "nearest" });
     }
   });
+
+  // ---- continuum ledger ----
+  let cv = null;
+  function cvReportText(r) {
+    const lines = [r.valid ? `Chain valid · ${r.entries} entr${r.entries === 1 ? "y" : "ies"} · head ${String(r.head).slice(0, 19)}…`
+      : `Chain NOT valid · ${r.entries} entries`];
+    lines.push(r.research_state_matches ? "Research data matches the last entry." : "Research data changed outside the Console since the last entry.");
+    (r.problems || []).slice(0, 5).forEach((x) => lines.push("• " + x));
+    return lines.join("\n");
+  }
+  function renderContinuum() {
+    const r = cv.report, el = $("cvReport");
+    el.textContent = cvReportText(r);
+    el.style.whiteSpace = "pre-wrap";
+    el.style.color = r.valid && r.research_state_matches ? "var(--ok)" : "var(--bad)";
+    if (!$("cvKind").options.length) {
+      $("cvKind").innerHTML = cv.kinds.map((k) => `<option value="${k}">${esc(cv.kind_names[k])}</option>`).join("");
+      $("cvStatus").innerHTML = xmeta.statuses.map((st) => `<option value="${st}"${st === "unknown" ? " selected" : ""}>${esc(xName(st))}</option>`).join("");
+    }
+    $("cvList").innerHTML = cv.entries.length ? cv.entries.slice(0, 20).map((e) => `<li>
+        <div><span class="badge">${esc(cv.kind_names[e.kind] || e.kind)}</span>${xBadge(e.status)}<span class="xmeta">#${e.sequence} · ${esc(e.observed_at.replace("T", " ").slice(0, 19))}</span></div>
+        <div>${esc(e.summary || "")}</div>
+        <div class="xmeta">${esc(e.source)}${e.confidence != null ? " · confidence " + e.confidence : ""}${e.content_hash ? " · content " + esc(e.content_hash.slice(0, 19)) + "…" : ""}</div></li>`).join("")
+      : `<p class="hint">No entries yet.</p>`;
+  }
+  async function loadContinuum() {
+    try { cv = await api("/continuum?limit=20"); renderContinuum(); }
+    catch (err) { $("cvReport").textContent = err.message; }
+  }
+  $("cvVerify").onclick = async () => {
+    try { cv.report = await api("/continuum/verify"); renderContinuum(); flash(cv.report.valid ? "Chain verified" : "Chain has problems"); }
+    catch (err) { $("cvReport").textContent = err.message; }
+  };
+  $("cvExport").onclick = async () => {
+    try {
+      const r = await fetch("/continuum/export", { headers: { "X-Console-Token": cfg.token || "" }, cache: "no-store" });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a"); a.href = url; a.download = "vireax-continuum.jsonl"; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (err) { $("cvReport").textContent = "Export failed: " + err.message; }
+  };
+  $("cvAdd").onclick = async () => {
+    const conf = $("cvConf").value.trim();
+    try {
+      await api("/continuum", { method: "POST", body: { kind: $("cvKind").value, status: $("cvStatus").value,
+        confidence: conf === "" ? null : Number(conf), content: $("cvContent").value } });
+      $("cvContent").value = ""; $("cvConf").value = "";
+      flash("Observation recorded"); loadContinuum();
+    } catch (err) { $("cvReport").textContent = err.message; }
+  };
 
   // ---- reasoner settings, memory, benchmarks ----
   let rcfg = null;

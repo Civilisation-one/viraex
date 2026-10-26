@@ -60,7 +60,7 @@ To keep it running, use the systemd unit in [`deploy/vireax-console.service`](de
 ## Security
 
 - Provider keys live only in `console.json` on the server, written with `0600` permissions. The app shows the last four characters and never receives the full key.
-- `console.json`, `usage.json`, `reasoner.json` and `research.json` are in `.gitignore`. Don't commit them.
+- `console.json`, `usage.json`, `reasoner.json`, `research.json`, `continuum.jsonl` and `continuum.key` are in `.gitignore`. Don't commit them.
 - Chats, key changes, budget changes, ingest and reset all need the console token (`X-Console-Token` header).
 
 ## API for VIREÁX / GIR
@@ -146,6 +146,27 @@ python3 research_checks/kuramoto_honeycomb.py   # needs numpy
 | `vx_research` in a `vireax-reason` chat body | Attach the run to that task |
 
 All need the console token. Data lives in `research.json` next to `console.json`, written with `0600` permissions and ignored by git.
+
+### Continuum Observer
+
+Every Research Mode change and every reasoning run attached to a task is written to `continuum.jsonl`, an append-only ledger:
+
+- **Linked:** each entry carries the hash of the one before it, and its *state* is the digest of the research data after the event, so each entry's `state_before` must equal the previous `state_after`.
+- **Signed:** entries are signed with HMAC-SHA256 using `continuum.key`, a key kept on this server (`0600`, git-ignored). A valid chain shows this Console wrote the entries and nothing changed them since.
+- **Private:** text a person supplies is kept only as a digest. Summaries are written only for events the Console generates (action names, ids and statuses).
+- **Labelled:** each entry has a kind (observation, inference, simulation, decision, record) and a status from Research Mode's vocabulary.
+- **Bounded:** the ledger refuses writes when full (100,000 entries) rather than dropping history.
+
+The Research tab shows the chain status, whether the research data still matches the last entry (it won't if `research.json` was edited outside the app), recent entries, and **Record an observation**. A valid chain says nothing about whether the content is true, and nothing about consciousness or experience.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /continuum?limit=…` | Recent entries and the chain report |
+| `GET /continuum/verify?head=…` | Check hashes, signatures and state links; optionally against a head you trust |
+| `GET /continuum/export` | The whole ledger as JSON Lines |
+| `POST /continuum` | Record an observation: `{"kind","status","content","confidence"}` |
+
+This replaces MirrorME's separate Continuum ledger (MirrorME PRs #80 and #81), so VIREÁX keeps one ledger with one status vocabulary.
 
 [`docs/audit-mirrorme-pr70-pr74.md`](docs/audit-mirrorme-pr70-pr74.md) records why Research Mode builds on `vireax-reason` and not on MirrorME's critic-panel adapters.
 

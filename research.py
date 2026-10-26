@@ -147,6 +147,13 @@ class Store:
         with self.lock:
             _write_private(self.path, self.data)
 
+    def digest(self):
+        """Fingerprint of all research data; the Continuum Observer tracks this as its state."""
+        import hashlib
+        with self.lock:
+            text = json.dumps(self.data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
     # -- reading
     def _task(self, tid):
         t = next((x for x in self.data["tasks"] if x["id"] == tid), None)

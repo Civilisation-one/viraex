@@ -7,3 +7,5 @@ __pycache__/
 reasoner.json
 research.json
 tests/_tmp_data/
+continuum.jsonl
+continuum.key

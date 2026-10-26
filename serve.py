@@ -47,6 +47,10 @@ Endpoints
   GET  /research/task?id=…         one task: claims, evidence, runs
   GET  /research/report?id=…       the task's report as Markdown
   POST /research                   create/update tasks, claims, evidence and runs; import a seed
+  GET  /continuum?limit=…          Continuum Observer: recent ledger entries and the chain report
+  GET  /continuum/verify           check the whole chain (hashes, signatures, state links)
+  GET  /continuum/export           the ledger as JSON Lines
+  POST /continuum                  record an observation (its content is kept as a digest only)
 """
 import datetime as dt
 import json
@@ -65,6 +69,7 @@ from pathlib import Path
 
 import reasoner
 import research
+import continuum
 import tools
 import fast
 
@@ -559,6 +564,7 @@ def test_provider(provider):
 # ---------------------------------------------------------------- reasoning (via civ-intelligence-layer)
 REASON_STORE = reasoner.Store(REASONER_FILE)
 RESEARCH = research.Store(RESEARCH_FILE)
+CONTINUUM = continuum.Ledger(DATA / "continuum.jsonl", DATA / "continuum.key", RESEARCH.digest)
 ORCH = reasoner.Orchestrator(os.environ.get("ORCH_URL", ""), os.environ.get("ORCH_TOKEN", ""))
 ACTOR_ID = os.environ.get("VIREAX_ACTOR_ID", "console-owner")
 ROUTER = fast.RouterClient(os.environ.get("ROUTER_URL", "http://127.0.0.1:8700"), os.environ.get("ROUTER_TOKEN", ""))
@@ -767,6 +773,22 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, json.dumps(REASON_STORE.export(), indent=1, ensure_ascii=False),
                               "application/json; charset=utf-8",
                               {"Content-Disposition": 'attachment; filename="vireax-memory.json"'})
+        if path.startswith("/continuum"):
+            if not self._authed():
+                return self._deny()
+            q = urllib.parse.parse_qs(url.query)
+            if path == "/continuum":
+                try:
+                    limit = int((q.get("limit") or ["50"])[0])
+                except ValueError:
+                    limit = 50
+                return self._json(200, {"report": CONTINUUM.report(), "entries": CONTINUUM.recent(limit),
+                                        "kinds": continuum.KINDS, "kind_names": continuum.KIND_NAMES})
+            if path == "/continuum/verify":
+                return self._json(200, CONTINUUM.report((q.get("head") or [None])[0]))
+            if path == "/continuum/export":
+                return self._send(200, CONTINUUM.export().encode("utf-8"), "application/x-ndjson; charset=utf-8",
+                                  {"Content-Disposition": 'attachment; filename="vireax-continuum.jsonl"'})
         if path.startswith("/research"):
             if not self._authed():
                 return self._deny()
@@ -842,11 +864,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(404, {"error": str(e).strip("'")})
             except (ValueError, TypeError) as e:
                 return self._json(400, {"error": str(e)})
+        if path == "/continuum":
+            if not self._authed():
+                return self._deny()
+            try:
+                a = json.loads(self._body() or b"{}")
+                entry = CONTINUUM.append(source=a.get("source") or "console:person", kind=a.get("kind") or "observation",
+                                         status=a.get("status") or "unknown", content=str(a.get("content") or ""),
+                                         confidence=a.get("confidence"),
+                                         summary="observation recorded by a person (content kept as a digest)")
+                return self._json(200, {"entry": entry, "report": CONTINUUM.report()})
+            except (ValueError, TypeError) as e:
+                return self._json(400, {"error": str(e)})
+            except (OverflowError, RuntimeError) as e:
+                return self._json(409, {"error": str(e)})
         if path == "/research":
             if not self._authed():
                 return self._deny()
             try:
-                return self._json(200, RESEARCH.act(json.loads(self._body() or b"{}")))
+                act = json.loads(self._body() or b"{}")
+                out = RESEARCH.act(act)
+                return self._json(200, dict(out, continuum=self._observe_research(act, out)))
             except KeyError as e:
                 return self._json(404, {"error": str(e).strip("'")})
             except (ValueError, TypeError) as e:
@@ -861,6 +899,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._deny()
             return self._gateway()
         self._send(404, "Not found", "text/plain")
+
+    def _observe_research(self, act, out):
+        """Record a Research Mode action in the Continuum Observer. The action itself already happened."""
+        kind, status, summary = continuum.research_event(act, out)
+        try:
+            e = CONTINUUM.append(source="console:research", kind=kind, status=status if status in research.STATUSES else "unknown",
+                                 content=json.dumps(act, sort_keys=True, ensure_ascii=False), summary=summary)
+            return {"event": e["event_id"], "sequence": e["sequence"]}
+        except Exception as e:
+            sys.stderr.write(f"continuum ledger error: {e}\n")
+            return {"error": str(e)}
 
     # -- chat gateway
     def _gateway(self):
@@ -1052,6 +1101,14 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 run = RESEARCH.record_reason_run(task_id, question, result)
                 trace["research"] = {"task": task_id, "run": run["id"]}
+                fams = sorted({c["family"] for c in run["calls"]})
+                try:
+                    CONTINUUM.append(source="vireax-reason:" + str(result.get("run_id") or run["id"]), kind="inference",
+                                     status="model_reviewed", content=str(result.get("answer") or ""),
+                                     summary=f"{task_id}: reasoning run {run['id']}, {len(run['calls'])} call(s), "
+                                             f"families {', '.join(fams) or 'none'}")
+                except Exception as e:
+                    trace["research"]["continuum_error"] = str(e)
             except KeyError:
                 trace["research"] = {"task": task_id, "error": "task was deleted during the run; not recorded"}
         if not stream:

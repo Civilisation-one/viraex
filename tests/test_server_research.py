@@ -156,6 +156,23 @@ class ServerResearchTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn("No null model stated", report)
 
+    def test_6_continuum_records_research_and_runs(self):
+        st, out = self.call("GET", "/continuum?limit=100")
+        self.assertEqual(st, 200)
+        self.assertTrue(out["report"]["valid"], out["report"]["problems"])
+        self.assertTrue(out["report"]["research_state_matches"])
+        summaries = [e["summary"] for e in out["entries"]]
+        self.assertTrue(any(s.startswith("imported") for s in summaries), summaries)
+        self.assertTrue(any("reasoning run" in s for s in summaries), summaries)
+        st, made = self.call("POST", "/continuum", {"kind": "observation", "status": "hypothesis",
+                                                     "content": "secret note", "confidence": 0.4})
+        self.assertEqual(st, 200, made)
+        self.assertTrue(made["report"]["valid"])
+        st, raw = self.call("GET", "/continuum/export")
+        self.assertNotIn("secret note", raw)
+        st, bad = self.call("POST", "/continuum", {"kind": "observation", "status": "certain"})
+        self.assertEqual(st, 400)
+
     def test_5_unknown_task_is_refused(self):
         st, out = self.call("POST", "/api/v1/chat/completions",
                             {"model": "vireax-reason", "vx_research": "t_gone",
