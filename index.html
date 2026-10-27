@@ -1628,8 +1628,20 @@ button { cursor: pointer; }
     try { xtask = await api("/research/task?id=" + encodeURIComponent(id)); renderTask(); }
     catch (err) { xtask = null; renderResearchList(); $("xOut").textContent = err.message; }
   }
+  function evHTML(e) {
+    return `<li${e.stale ? ' style="opacity:.6"' : ""}><span class="badge ${e.outcome === "pass" ? "match" : e.outcome === "fail" ? "error" : "unresolved"}">${esc(e.outcome)}</span>${esc(xmeta.evidence_names[e.kind] || e.kind)}${e.ref ? ": <code>" + esc(e.ref) + "</code>" : ""}${e.model ? " · " + esc(e.model) + " (" + esc(e.family) + ")" : ""}
+          ${e.stale ? `<div class="xmeta">For an earlier wording${e.claim_text ? ": “" + esc(e.claim_text) + "”" : ""}. Not counted.</div>` : ""}
+          ${e.detail ? `<div class="xmeta">${esc(e.detail)}</div>` : ""}</li>`;
+  }
   function claimHTML(c) {
     const ev = c.evidence || [];
+    if (c.withdrawn) {
+      const w = c.withdrawn;
+      return `<li data-claim="${esc(c.id)}" style="opacity:.75">
+      <div><span class="badge unresolved">Withdrawn</span>${esc(c.text)}</div>
+      <div class="xmeta">Was ${esc(xName(w.status))} when withdrawn ${xDate(w.at)}${w.reason ? " · " + esc(w.reason) : ""}. Kept on record and in the report.</div>
+      ${ev.length ? `<details><summary>Evidence (${ev.length})</summary><ul class="ev">${ev.map(evHTML).join("")}</ul></details>` : ""}</li>`;
+    }
     const opts = xmeta.statuses.map((st) => `<option value="${st}"${st === c.status ? " selected" : ""}>${esc(xName(st))}</option>`).join("");
     const kinds = xmeta.evidence_kinds.map((k) => `<option value="${k}">${esc(xmeta.evidence_names[k])}</option>`).join("");
     return `<li data-claim="${esc(c.id)}">
@@ -1637,12 +1649,11 @@ button { cursor: pointer; }
       ${c.test ? `<div class="xmeta">Would settle it: ${esc(c.test)}</div>` : ""}
       ${c.review_families && c.review_families.length ? `<div class="xmeta">Model families reviewing: ${esc(c.review_families.join(", "))}${c.review_families.length === 1 ? " (counts as one review)" : ""}</div>` : ""}
       <details><summary>Evidence (${ev.length}) · change status</summary>
-        ${ev.length ? `<ul class="ev">${ev.map((e) => `<li><span class="badge ${e.outcome === "pass" ? "match" : e.outcome === "fail" ? "error" : "unresolved"}">${esc(e.outcome)}</span>${esc(xmeta.evidence_names[e.kind] || e.kind)}${e.ref ? ": <code>" + esc(e.ref) + "</code>" : ""}${e.model ? " · " + esc(e.model) + " (" + esc(e.family) + ")" : ""}
-          ${e.detail ? `<div class="xmeta">${esc(e.detail)}</div>` : ""}</li>`).join("")}</ul>` : `<p class="xmeta">No evidence yet.</p>`}
+        ${ev.length ? `<ul class="ev">${ev.map(evHTML).join("")}</ul>` : `<p class="xmeta">No evidence yet.</p>`}
         <div class="xform">
           <div class="field"><label>Status</label><select data-k="status">${opts}</select></div>
           <div class="sheet-actions"><button class="btn" type="button" data-xact="set_status">Set status</button>
-            <button class="btn danger" type="button" data-xact="delete_claim">Delete claim</button></div>
+            <button class="btn danger" type="button" data-xact="delete_claim">${ev.length ? "Withdraw claim" : "Delete claim"}</button></div>
           <details><summary>Add evidence</summary><div class="xform">
           <div class="field"><label>Kind</label><select data-k="kind">${kinds}</select></div>
           <div class="field"><label>Outcome</label><select data-k="outcome"><option value="pass">Pass / supports</option><option value="fail">Fail / goes against</option><option value="inconclusive">Inconclusive</option></select></div>
@@ -1658,7 +1669,7 @@ button { cursor: pointer; }
     const t = xtask;
     renderResearchList();
     const order = xmeta.statuses;
-    const claims = [...t.claims].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+    const claims = [...t.claims].sort((a, b) => (!!a.withdrawn - !!b.withdrawn) || order.indexOf(a.status) - order.indexOf(b.status));
     const runs = [...t.runs].reverse();
     $("xDetail").innerHTML = `
       <div class="xhead"><button class="btn" type="button" data-xact="back">‹ All tasks</button>
@@ -1751,7 +1762,7 @@ button { cursor: pointer; }
         setTimeout(() => URL.revokeObjectURL(url), 2000); return;
       }
       if (act === "delete" || act === "delete_claim") {
-        if (!b.dataset.armed) { b.dataset.armed = "1"; b.textContent = "Tap again to delete"; setTimeout(() => { delete b.dataset.armed; b.textContent = act === "delete" ? "Delete task" : "Delete claim"; }, 3000); return; }
+        if (!b.dataset.armed) { const label = b.textContent; b.dataset.armed = "1"; b.textContent = label.startsWith("Withdraw") ? "Tap again to withdraw" : "Tap again to delete"; setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 3000); return; }
         if (act === "delete") { await xPost({ action: "delete", id: t.id }); if (cfg.research === t.id) { cfg.research = ""; store.set("vx.cfg", cfg); } xtask = null; flash("Task deleted"); return loadResearch(); }
         xtask = await xPost({ action: "delete_claim", id: t.id, claim: li.dataset.claim }); return renderTask();
       }

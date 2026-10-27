@@ -115,6 +115,57 @@ class ResearchStoreTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "seed name"):
             self.st.act({"action": "import", "seed": "../console"})
 
+    def test_rewording_drops_status_and_old_evidence_stops_counting(self):
+        self.act(action="add_evidence", claim=self.cid, kind="check", ref="a.py", outcome="pass")
+        self.act(action="set_status", claim=self.cid, status="established")
+        self.act(action="edit_claim", claim=self.cid, text="Something else entirely")
+        c = self.st.task(self.t["id"])["claims"][0]
+        self.assertEqual(c["status"], "unknown")
+        self.assertTrue(all(e["stale"] for e in c["evidence"]))
+        self.assertEqual(c["history"][-1]["previous_text"], "Evolution depends on purity")
+        # the old passing check can't be reused for the new wording
+        with self.assertRaisesRegex(ValueError, "Established needs"):
+            self.act(action="set_status", claim=self.cid, status="established")
+        # fresh evidence for the new wording counts again
+        self.act(action="add_evidence", claim=self.cid, kind="check", ref="b.py", outcome="pass")
+        self.act(action="set_status", claim=self.cid, status="established")
+        self.assertIn("earlier wording", research.render_report(self.st.task(self.t["id"])))
+
+    def test_rewording_keeps_a_named_test_as_hypothesis(self):
+        self.act(action="edit_claim", claim=self.cid, test="sweep purity")
+        self.act(action="add_evidence", claim=self.cid, kind="check", ref="a.py", outcome="pass")
+        self.act(action="set_status", claim=self.cid, status="established")
+        self.act(action="edit_claim", claim=self.cid, text="Evolution depends on purity above 0.9")
+        self.assertEqual(self.status(), "hypothesis")
+
+    def test_whitespace_only_edit_is_not_a_rewording(self):
+        self.act(action="add_evidence", claim=self.cid, kind="check", ref="a.py", outcome="pass")
+        self.act(action="set_status", claim=self.cid, status="established")
+        self.act(action="edit_claim", claim=self.cid, text="  Evolution  depends on\npurity ")
+        self.assertEqual(self.status(), "established")
+
+    def test_claim_with_evidence_is_withdrawn_not_deleted(self):
+        self.act(action="add_evidence", claim=self.cid, kind="check", ref="a.py", outcome="fail")
+        self.act(action="set_status", claim=self.cid, status="contradicted")
+        self.act(action="delete_claim", claim=self.cid, note="dropped this line of inquiry")
+        t = self.st.task(self.t["id"])
+        self.assertEqual(len(t["claims"]), 1)
+        self.assertEqual(t["claims"][0]["withdrawn"]["status"], "contradicted")
+        with self.assertRaisesRegex(ValueError, "withdrawn"):
+            self.act(action="set_status", claim=self.cid, status="unknown")
+        with self.assertRaisesRegex(ValueError, "withdrawn"):
+            self.act(action="edit_claim", claim=self.cid, text="x")
+        self.assertNotIn("Evolution depends on purity", self.st.context_for(self.t["id"]))
+        self.assertEqual(self.st.summary()[0]["claims"], 0)
+        self.assertEqual(self.st.summary()[0]["withdrawn"], 1)
+        report = research.render_report(t)
+        self.assertIn("## Withdrawn claims", report)
+        self.assertIn("dropped this line of inquiry", report)
+
+    def test_claim_without_evidence_is_deleted(self):
+        self.act(action="delete_claim", claim=self.cid)
+        self.assertEqual(self.st.task(self.t["id"])["claims"], [])
+
     def test_file_is_private(self):
         mode = os.stat(os.path.join(self.dir.name, "research.json")).st_mode & 0o777
         if os.name != "nt":
