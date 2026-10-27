@@ -88,11 +88,21 @@ def _write_private(path, obj):
     os.replace(tmp, path)
 
 
+def counting_evidence(claim):
+    """Evidence that bears on the claim as currently worded. Evidence recorded for an earlier
+    wording is kept for the record but no longer counts towards a status."""
+    return [e for e in _as_list(claim.get("evidence")) if not e.get("stale")]
+
+
+def _same_text(a, b):
+    return " ".join(str(a or "").split()) == " ".join(str(b or "").split())
+
+
 def allowed_status(claim, status):
     """None if the evidence supports this status, else the reason it doesn't."""
     if status not in STATUSES:
         return "status must be one of " + ", ".join(STATUSES)
-    ev = _as_list(claim.get("evidence"))
+    ev = counting_evidence(claim)
     hard = [e for e in ev if e.get("kind") in ("check", "source")]
     if status == "established":
         if not any(e.get("outcome") == "pass" for e in hard):
@@ -114,7 +124,7 @@ def allowed_status(claim, status):
 
 def review_families(claim):
     """Distinct model families among a claim's model reviews."""
-    return sorted({e.get("family") or family_of(e.get("model")) for e in _as_list(claim.get("evidence"))
+    return sorted({e.get("family") or family_of(e.get("model")) for e in counting_evidence(claim)
                    if e.get("kind") == "model_review"})
 
 
@@ -159,10 +169,12 @@ class Store:
             out = []
             for t in self.data["tasks"]:
                 counts = {}
-                for c in t["claims"]:
+                live = [c for c in t["claims"] if not c.get("withdrawn")]
+                for c in live:
                     counts[c["status"]] = counts.get(c["status"], 0) + 1
                 out.append({"id": t["id"], "title": t["title"], "project": t["project"], "status": t["status"],
-                            "updated": t["updated"], "claims": len(t["claims"]), "runs": len(t["runs"]),
+                            "updated": t["updated"], "claims": len(live), "runs": len(t["runs"]),
+                            "withdrawn": len(t["claims"]) - len(live),
                             "by_status": counts, "next_test": t.get("next_test", "")})
             out.sort(key=lambda x: (x["status"] != "open", -x["updated"]))
             return out
@@ -189,7 +201,8 @@ class Store:
                      "agreement between models is not evidence. Keep claim statuses exactly as listed unless "
                      "you show new evidence, and say which claims your answer would change."]
             for c in t["claims"]:
-                lines.append(f"- [{STATUS_NAMES[c['status']]}] {c['text']}")
+                if not c.get("withdrawn"):
+                    lines.append(f"- [{STATUS_NAMES[c['status']]}] {c['text']}")
         text, used = [], 0
         for ln in lines:
             if used + len(ln) > cap:
@@ -274,6 +287,8 @@ class Store:
         c = next((x for x in t["claims"] if x["id"] == cid), None)
         if not c:
             raise KeyError("no such claim")
+        if c.get("withdrawn"):
+            raise ValueError("this claim was withdrawn; it stays on record and can't be changed. Add a new claim instead.")
         return c
 
     def _edit_claim(self, a):
@@ -286,11 +301,26 @@ class Store:
                 raise ValueError("a claim needs text")
         if "test" in a:
             new["test"] = _text(a["test"], 1000, "test")
+        reworded = not _same_text(new["text"], c["text"])
+        now = time.time()
+        if reworded:
+            # Evidence was gathered for the old wording. Keep it on record, stop it counting, and
+            # start the claim again from what the new wording has: a named test or nothing.
+            new["evidence"] = [dict(e, stale=True) for e in c["evidence"]]
+            new["status"] = "hypothesis" if str(new["test"]).strip() else "unknown"
+        else:
             why = allowed_status(new, new["status"])
             if why:
                 raise ValueError(why)
-        c["text"], c["test"] = new["text"], new["test"]
-        c["updated"] = t["updated"] = time.time()
+        if reworded:
+            c["history"].append({"at": now, "status": new["status"], "previous_text": c["text"],
+                                 "note": f"reworded from {c['status']}: evidence for the earlier wording "
+                                         "no longer counts"})
+        if new["test"] != c["test"]:
+            c["history"].append({"at": now, "status": new["status"], "previous_test": c["test"],
+                                 "note": "test changed"})
+        c.update(text=new["text"], test=new["test"], evidence=new["evidence"], status=new["status"])
+        c["updated"] = t["updated"] = now
         return self.task(t["id"])
 
     def _set_status(self, a):
@@ -315,7 +345,7 @@ class Store:
             raise ValueError("outcome must be pass, fail or inconclusive")
         e = {"id": "e_" + secrets.token_hex(4), "kind": kind, "outcome": outcome,
              "ref": _text(a.get("ref"), 500, "reference"), "detail": _text(a.get("detail"), 2000, "detail"),
-             "at": time.time()}
+             "at": time.time(), "claim_text": c["text"]}
         if kind == "model_review":
             e["model"] = _text(a.get("model"), 120, "model")
             e["family"] = family_of(e["model"])
@@ -332,9 +362,20 @@ class Store:
         return self.task(t["id"])
 
     def _delete_claim(self, a):
+        """A claim with no evidence is simply removed. A claim with evidence is withdrawn instead:
+        it leaves the working set and the reasoning context but stays in the task and its report,
+        so a claim that went against you can't disappear."""
         t = self._task(a.get("id"))
-        t["claims"].remove(self._claim(t, a.get("claim")))
-        t["updated"] = time.time()
+        c = self._claim(t, a.get("claim"))
+        now = time.time()
+        if not c["evidence"]:
+            t["claims"].remove(c)
+            t["updated"] = now
+            return self.task(t["id"])
+        reason = _text(a.get("note"), 500, "note")
+        c["withdrawn"] = {"at": now, "status": c["status"], "reason": reason}
+        c["history"].append({"at": now, "status": c["status"], "note": "withdrawn" + (f": {reason}" if reason else "")})
+        c["updated"] = t["updated"] = now
         return self.task(t["id"])
 
     def _add_run(self, a):
@@ -495,6 +536,16 @@ def _cell(s):
     return str(s or "").replace("|", "\\|").replace("\n", " ")
 
 
+def _evidence_line(c):
+    parts = []
+    for e in c["evidence"]:
+        s = f"{EVIDENCE_NAMES[e['kind']]} ({e['outcome']}): {e['ref'] or e['detail'][:80]}"
+        if e.get("stale"):
+            s += " [for an earlier wording; not counted]"
+        parts.append(s)
+    return "; ".join(parts) or "none"
+
+
 def render_report(t):
     """A research report in Markdown: conclusions by status, objections, checks, unknowns, next test."""
     out = [f"# {t['title']}", "",
@@ -503,19 +554,19 @@ def render_report(t):
                                   f"Status: {t['status']}", f"Report generated {_date(time.time())}") if x), ""]
     if t["question"]:
         out += ["## Question", "", t["question"], ""]
-    claims = t["claims"]
+    claims = [c for c in t["claims"] if not c.get("withdrawn")]
+    withdrawn = [c for c in t["claims"] if c.get("withdrawn")]
     if claims:
         out += ["## Claims by status", "", "| Status | Claim | Evidence |", "| --- | --- | --- |"]
         for st in STATUSES:
             for c in (x for x in claims if x["status"] == st):
-                ev = "; ".join(f"{EVIDENCE_NAMES[e['kind']]} ({e['outcome']}): {e['ref'] or e['detail'][:80]}"
-                               for e in c["evidence"]) or "none"
+                ev = _evidence_line(c)
                 fams = review_families(c)
                 if fams:
                     ev += f" · model families reviewing: {', '.join(fams)}"
                 out.append(f"| {STATUS_NAMES[st]} | {_cell(c['text'])} | {_cell(ev)} |")
         out.append("")
-    checks = [(c, e) for c in claims for e in c["evidence"] if e["kind"] in ("check", "source")]
+    checks = [(c, e) for c in claims for e in counting_evidence(c) if e["kind"] in ("check", "source")]
     if checks:
         out += ["## Verification results", ""]
         for c, e in checks:
@@ -532,6 +583,15 @@ def render_report(t):
         out += ["## Open questions and hypotheses", ""]
         for c in open_q:
             out.append(f"- {STATUS_NAMES[c['status']]}: {c['text']}" + (f" — test: {c['test']}" if c["test"] else ""))
+        out.append("")
+    if withdrawn:
+        out += ["## Withdrawn claims", "",
+                "Taken out of the working set but kept on record with the evidence they had.", "",
+                "| Status when withdrawn | Claim | Evidence | Reason |", "| --- | --- | --- | --- |"]
+        for c in withdrawn:
+            w = c["withdrawn"]
+            out.append(f"| {STATUS_NAMES.get(w.get('status'), w.get('status'))} | {_cell(c['text'])} | "
+                       f"{_cell(_evidence_line(c))} | {_cell(w.get('reason') or '–')} |")
         out.append("")
     if t.get("next_test"):
         out += ["## Cheapest decisive next test", "", t["next_test"], ""]
