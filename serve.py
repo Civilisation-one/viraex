@@ -771,7 +771,7 @@ class Handler(BaseHTTPRequestHandler):
             q = urllib.parse.parse_qs(url.query)
             if path == "/nexus/status":
                 return self._json(200, nexus.integration_status(AUDIT, ORCH, ROUTER, RESEARCH, REASON_STORE.settings(),
-                                                                      REASON_STORE.memory_integrity))
+                                                                      lambda: REASON_STORE.memory_integrity(list(AUDIT.events))))
             if path == "/nexus/audit":
                 try:
                     limit = int((q.get("limit") or ["50"])[0])
@@ -797,7 +797,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/reason/memory/transactions":
             if not self._authed():
                 return self._deny()
-            return self._json(200, REASON_STORE.transactions_view())
+            return self._json(200, REASON_STORE.transactions_view(list(AUDIT.events)))
         if path == "/reason/bench":
             if not self._authed():
                 return self._deny()
@@ -877,6 +877,11 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/reason/config":
                     return self._json(200, {"settings": REASON_STORE.update_settings(act)})
                 if path == "/reason/memory":
+                    if act.get("action") == "resolve_recovery":   # the server supplies the audit log, never the client
+                        act = {"action": "resolve_recovery", "approval_id": act.get("approval_id"),
+                               "audit_events": list(AUDIT.events)}
+                    else:
+                        act.pop("audit_events", None)
                     return self._json(200, REASON_STORE.memory_action(act, audit=audit_memory, member_id=ACTOR_ID))
                 return self._json(200, {"benchmarks": REASON_STORE.bench_action(act)})
             except memtx.TransactionError as e:

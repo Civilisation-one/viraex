@@ -256,5 +256,143 @@ class StoreTransactions(unittest.TestCase):
         self.assertTrue(all(r["valid"] for r in json.loads(out.stdout)), out.stdout)
 
 
+class Hardening(unittest.TestCase):
+    """v0.4: retention, approvals that never reached a commit, durable writes, unreadable store file."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.d = self.dir.name
+        self.path = os.path.join(self.d, "reasoner.json")
+        self.st = reasoner.Store(self.path)
+        self.audit = Recorder(self.d)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def churn(self, st, n):
+        for i in range(n):
+            st.memory_action({"action": "add", "text": f"temp {i}"}, audit=self.audit)
+            st.memory_action({"action": "delete", "id": st.data["memory"][-1]["id"]}, audit=self.audit)
+
+    def test_retention_never_prunes_what_verifies_current_memory(self):
+        self.st.TX_KEEP = 20
+        self.st.memory_action({"action": "add", "text": "kept from the start"}, audit=self.audit)
+        p = self.st.propose([{"text": "still pending"}], "q", audit=self.audit)[0]
+        first_tx = self.st.data["memory"][0]["tx"]
+        self.churn(self.st, 30)   # 60 more committed transactions, far past the limit
+        ids = {t["id"] for t in self.st.data["memory_tx"]}
+        self.assertIn(first_tx, ids)
+        self.assertIn(p["tx"], ids)
+        self.assertLessEqual(len([t for t in self.st.data["memory_tx"] if t["id"] not in (first_tx, p["tx"])]), 20)
+        self.assertEqual(len(self.st.data["memory_tx_archive"]), 40)
+        integ = reasoner.Store(self.path).memory_integrity(self.audit.log.events)
+        self.assertTrue(integ["ok"], integ)
+        self.assertEqual(integ["unresolved_approvals"], [])   # pruned commits still account for their approvals
+
+    def test_retention_at_the_real_limit(self):
+        self.st.memory_action({"action": "add", "text": "early memory"}, audit=self.audit)
+        first_tx = self.st.data["memory"][0]["tx"]
+        self.churn(self.st, 260)   # 520 terminal transactions after the first
+        self.assertIn(first_tx, {t["id"] for t in self.st.data["memory_tx"]})
+        self.assertTrue(reasoner.Store(self.path).memory_integrity(self.audit.log.events)["ok"])
+
+    def crash_after_audit(self):
+        """Approval and commit are durably audited, then the process dies before the save."""
+        p = self.st.propose([{"text": "prefers SI units"}], "q", audit=self.audit)[0]
+
+        class Died(BaseException):
+            pass
+
+        def die():
+            raise Died()
+        self.st.save = die
+        with self.assertRaises(Died):
+            self.st.memory_action({"action": "approve", "id": p["id"]}, audit=self.audit)
+        return p, reasoner.Store(self.path)   # what a restarted Console sees
+
+    def test_crash_between_audit_and_save_is_detected_not_replayed(self):
+        p, st = self.crash_after_audit()
+        events = self.audit.log.events
+        self.assertEqual(st.approved_memory(), [])
+        [u] = st.unresolved_approvals(events)
+        self.assertEqual((u["transaction_id"], u["commit_event_recorded"]), (p["tx"], True))
+        integ = st.memory_integrity(events)
+        self.assertFalse(integ["ok"])
+        self.assertEqual(integ["unresolved_approvals"], [u["approval_id"]])
+        st.memory_action({"action": "resolve_recovery", "approval_id": u["approval_id"], "audit_events": events},
+                         audit=self.audit)
+        self.assertEqual(st.approved_memory(), [])   # resolving never applies the change
+        self.assertEqual(st.unresolved_approvals(self.audit.log.events), [])
+        self.assertTrue(st.memory_integrity(self.audit.log.events)["ok"])
+        rec = next(e for e in self.audit.log.events if e["eventType"] == "memory.recovery")
+        self.assertEqual((rec["payload"]["outcome"], rec["payload"]["reapproval_required"]), ("not_applied", True))
+        with self.assertRaises(KeyError):   # once only
+            st.memory_action({"action": "resolve_recovery", "approval_id": u["approval_id"],
+                              "audit_events": self.audit.log.events}, audit=self.audit)
+        st.memory_action({"action": "approve", "id": p["id"]}, audit=self.audit)   # applying it needs a new approval
+        tx = next(t for t in st.data["memory_tx"] if t["id"] == p["tx"])
+        self.assertEqual(tx["state"], "committed")
+        self.assertNotEqual(tx["approvalId"], u["approval_id"])
+        self.assertTrue(st.memory_integrity(self.audit.log.events)["ok"])
+
+    def test_failed_save_leaves_an_approval_to_resolve(self):
+        p = self.st.propose([{"text": "x"}], "q", audit=self.audit)[0]
+        real, self.st.save = self.st.save, lambda: (_ for _ in ()).throw(OSError("disk full"))
+        with self.assertRaises(OSError):
+            self.st.memory_action({"action": "approve", "id": p["id"]}, audit=self.audit)
+        self.st.save = real
+        [u] = self.st.unresolved_approvals(self.audit.log.events)
+        self.assertTrue(u["commit_failure_recorded"])
+
+    def test_resolving_needs_audit_and_a_real_approval(self):
+        p, st = self.crash_after_audit()
+        [u] = st.unresolved_approvals(self.audit.log.events)
+        with self.assertRaises(nexus.AuditError):
+            st.memory_action({"action": "resolve_recovery", "approval_id": u["approval_id"],
+                              "audit_events": self.audit.log.events})
+        with self.assertRaises(KeyError):
+            st.memory_action({"action": "resolve_recovery", "approval_id": "apr_made_up",
+                              "audit_events": self.audit.log.events}, audit=self.audit)
+
+    def test_writes_are_synced_before_and_after_the_rename(self):
+        calls = []
+        real_fsync, real_replace = os.fsync, os.replace
+        os.fsync = lambda fd: (calls.append(("fsync", os.path.isdir(f"/proc/self/fd/{fd}") or
+                                                      os.fstat(fd).st_mode & 0o170000 == 0o040000)), real_fsync(fd))
+        os.replace = lambda a, b: (calls.append(("replace", None)), real_replace(a, b))
+        try:
+            self.st.update_settings({"memory_in_chat": False})
+        finally:
+            os.fsync, os.replace = real_fsync, real_replace
+        self.assertEqual(calls, [("fsync", False), ("replace", None), ("fsync", True)])
+
+    def test_interrupted_write_keeps_the_previous_file(self):
+        self.st.memory_action({"action": "add", "text": "before"}, audit=self.audit)
+        before = Path(self.path).read_bytes()
+        real = os.replace
+        os.replace = lambda a, b: (_ for _ in ()).throw(OSError("power cut"))
+        try:
+            with self.assertRaises(OSError):
+                self.st.update_settings({"memory_in_chat": False})
+        finally:
+            os.replace = real
+        self.assertEqual(Path(self.path).read_bytes(), before)
+        again = reasoner.Store(self.path)
+        self.assertIsNone(again.load_error)
+        self.assertEqual([m["text"] for m in again.approved_memory()], ["before"])
+
+    def test_unreadable_store_is_kept_and_memory_changes_are_refused(self):
+        Path(self.path).write_text('{"memory": [{"id": "m_1", "text": "precious"', "utf-8")   # truncated
+        st = reasoner.Store(self.path)
+        self.assertIsNotNone(st.load_error)
+        aside = Path(st.load_error["preserved_as"])
+        self.assertIn("precious", aside.read_text("utf-8"))
+        with self.assertRaises(memtx.TransactionError) as e:
+            st.memory_action({"action": "add", "text": "new"}, audit=self.audit)
+        self.assertEqual(e.exception.code, "store_load_failed")
+        self.assertFalse(st.memory_integrity()["ok"])
+        self.assertEqual(self.audit.log.events, [])
+
+
 if __name__ == "__main__":
     unittest.main()
