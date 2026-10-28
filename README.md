@@ -110,7 +110,8 @@ Elsewhere, set `ORCH_URL` and `ORCH_TOKEN` for `serve.py` yourself. Settings →
 | `POST /api/v1/chat/completions` with `"model": "vireax-reason"` | Run the protocol. With `"stream": true`, progress arrives as `{"vx_event": …}` lines before the reply |
 | `GET/POST /reason/config` | Run settings and orchestration status |
 | `GET/POST /reason/memory` | Approved memory and pending proposals; actions `approve`, `reject`, `add`, `edit`, `delete`, `clear` |
-| `GET /reason/export` | Memory and benchmarks as JSON |
+| `GET /reason/memory/transactions` | VXP-INT-001 memory transactions (hashes, no text), approval records, readback verifications and an integrity check |
+| `GET /reason/export` | Memory, benchmarks and memory transaction records as JSON |
 | `GET/POST /reason/bench` | Benchmarks; actions `create`, `record`, `resolve`, `delete` |
 
 All need the console token. Data lives in `reasoner.json` next to `console.json`, written with `0600` permissions and ignored by git. Tests: `python3 -m unittest discover -s tests`.
@@ -154,6 +155,8 @@ All need the console token. Data lives in `research.json` next to `console.json`
 ## Nexus audit
 
 Every `vireax-reason` run and every memory change is written to a tamper-evident audit log before it happens, in the shared VXP-INT-001 `AuditEvent` format from [civ-intelligence-layer](https://github.com/Civilisation-one/civ-intelligence-layer) (`contracts/`), so either side can verify it. A run gets one id from the phone through orchestration to each router receipt, and is recorded as requested, then completed, failed or denied. The log keeps hashes, counts, models and receipts — never the question, the answer or memory text.
+
+Each memory change is also a VXP-INT-001 `MemoryTransaction` (`memtx.py`): propose → preview → approve → commit → verify → audit. A reasoning run can only propose. Your tap creates an `ApprovalRecord` bound to the exact content (SHA-256), the transaction and policy `vireax-console-memory/1`; the approval and commit are audited before anything changes; the commit is then read back from disk and recorded as a `VerificationResult`, and a failed readback puts the transaction in `recovery_required` instead of repairing it silently. Deleting a memory removes its text from earlier transactions too; their hashes stay as proof. `GET /nexus/status` re-hashes every transaction and reports memory edited outside the app.
 
 If the log fails verification or can't be written, reasoning runs and memory changes are refused until someone looks at it. Send `vx_request_id` in a chat body to make a retried request run only once.
 
