@@ -1,6 +1,6 @@
 # VIREÁX Nexus Integration Architecture (v0.1)
 
-**Status:** design baseline; not yet an end-to-end integration.
+**Status:** design baseline. A read-only vertical slice with a correlated audit receipt is implemented and tested (see `NEXUS_MISSING_ELEMENTS.md`, v0.2); production providers, MirrorME and the verification registry are not yet connected.
 **Canonical implementation anchor:** this repository (`Civilisation-one/viraex`).
 **Existing system of record:** `Civilisation-one/civ-intelligence-layer` for model routing, policy, budgets, receipts and orchestration.
 
