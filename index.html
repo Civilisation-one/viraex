@@ -765,6 +765,10 @@ button { cursor: pointer; }
       <div class="test-out" id="tOut"></div>
       <div class="sheet-actions"><button class="btn" id="tSave" type="button">Save commands</button></div>
 
+      <h4>Mode</h4>
+      <div class="toggle"><span>Consciousness Mode</span><label class="switch"><input type="checkbox" id="vxMode" aria-label="Consciousness Mode"><span></span></label></div>
+      <small class="hint">Gives every VIREÁX chat (VIREÁX, Fast VIREÁX and the reasoning protocol) the Consciousness Mode rules: evidence labels from ESTABLISHED to REFUTED, derivations with boundary cases, falsifiable predictions, Thin Line Theory as a hypothesis, and no claimed action without its result. Provider models never get it. It changes how VIREÁX reasons, not what it may do: commands and memory keep their approval steps.</small>
+
       <h4>Memory</h4>
       <p class="hint">Only approved items are sent to models. A proposal stays a proposal until you tap Save. Type <code>/remember</code> followed by text in the chat box to save something directly.</p>
       <div class="toggle"><span>Send approved memory with VIREÁX chats</span><label class="switch"><input type="checkbox" id="mChat" aria-label="Send approved memory with VIREÁX chats"><span></span></label></div>
@@ -1221,9 +1225,9 @@ button { cursor: pointer; }
     const rem = retryText === undefined && text.match(/^\/remember\s+([\s\S]+)/i);
     if (rem) {
       try {
-        await api("/reason/memory", { method: "POST", body: { action: "add", text: rem[1].trim() } });
+        const r = await api("/reason/memory", { method: "POST", body: { action: "add", text: rem[1].trim() } });
         $("input").value = ""; grow();
-        flash("Saved to memory");
+        flash(r.verify && r.verify.status === "PASS" ? "Saved, read back and audited" : "Saved");
       } catch (err) { flash("Not saved: " + err.message); }
       return;
     }
@@ -1804,6 +1808,7 @@ button { cursor: pointer; }
     $("rModel").value = s.model || "";
     $("rFull").checked = !!s.always_full;
     $("mChat").checked = s.memory_in_chat !== false;
+    $("vxMode").checked = s.mode === "consciousness";
     $("tOn").checked = s.tools_enabled !== false;
     $("fModel").value = s.fast_model || "";
     $("fBudget").value = s.fast_budget_usd ?? 0.1;
@@ -1847,6 +1852,13 @@ button { cursor: pointer; }
       rcfg = Object.assign(rcfg || {}, r); $("tOut").textContent = ""; await loadReasoner(); flash("Commands saved");
     } catch (err) { $("tOut").textContent = err.message; }
   };
+  $("vxMode").addEventListener("change", async (e) => {
+    try {
+      const r = await api("/reason/config", { method: "POST", body: { mode: e.target.checked ? "consciousness" : "" } });
+      rcfg = Object.assign(rcfg || {}, r);
+      flash(e.target.checked ? "Consciousness Mode on" : "Consciousness Mode off");
+    } catch (err) { e.target.checked = !e.target.checked; $("mOut").textContent = err.message; }
+  });
   $("mChat").addEventListener("change", async (e) => {
     try {
       const r = await api("/reason/config", { method: "POST", body: { memory_in_chat: e.target.checked } });

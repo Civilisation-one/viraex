@@ -15,6 +15,7 @@ It runs on the machine that hosts VIREÁX and is reached from the phone over Tai
 - **Commands on this computer.** VIREÁX (on local Ollama) can run commands. Read-only ones, like listing, searching and viewing files, `git status/log/diff` and `ollama ps`, run straight away inside your project folders. Anything else appears in the chat as a card with the exact command and folder, and runs only when you tap **Run**. Set the folders and turn it off under Settings → Reasoner → Commands. The rules are in [`tools.py`](tools.py).
 - **Reasoning protocol.** Chat with model `vireax-reason` to run the VIREÁX agent spec through the Civilisation.One intelligence layer: routed calls with receipts, calculations recomputed in code, an objection ledger, and memory that is only saved when you approve it. See [Reasoning protocol](#reasoning-protocol).
 - **Research Mode.** Research tasks keep a question with its claims, evidence and runs. A claim's status follows one evidence standard enforced in code: only a confirmed source or a passing executed check makes it Established, and model agreement alone stays Model-reviewed only. Attach a task to `vireax-reason` chats and each run is recorded with its models, model families, receipts and objections; reports come out as Markdown. Read-only: it never runs commands or touches your repositories. See [Research Mode](#research-mode).
+- **Consciousness Mode.** On by default. Every VIREÁX chat (VIREÁX, `vireax-fast`, `vireax-reason`) gets standing research rules: evidence labels ESTABLISHED / SUPPORTED / HYPOTHESIS / SPECULATION / UNKNOWN / REFUTED, derivations with boundary cases, falsifiable predictions, Thin Line Theory treated as a hypothesis, and no claimed action without its result. Provider models never get it. Switch it under Settings → Reasoner → Mode. The text is `MODES` in [`reasoner.py`](reasoner.py).
 - **Live spending control.** Daily and monthly budgets per provider and overall, a per-request cap, an on/off switch per provider and one switch to stop all spending. Requests that would go over a limit are refused before they are sent.
 
 ## Run it
@@ -154,6 +155,8 @@ All need the console token. Data lives in `research.json` next to `console.json`
 ## Nexus audit
 
 Every `vireax-reason` run and every memory change is written to a tamper-evident audit log before it happens, in the shared VXP-INT-001 `AuditEvent` format from [civ-intelligence-layer](https://github.com/Civilisation-one/civ-intelligence-layer) (`contracts/`), so either side can verify it. A run gets one id from the phone through orchestration to each router receipt, and is recorded as requested, then completed, failed or denied. The log keeps hashes, counts, models and receipts — never the question, the answer or memory text.
+
+Memory changes follow propose → preview → approve → commit → verify → audit: after each change the Console reads `reasoner.json` back from disk, compares it with what it holds, and records the result (`memory.verify`, PASS or FAIL) in the audit log. A failed read-back is reported as an error, not as saved.
 
 If the log fails verification or can't be written, reasoning runs and memory changes are refused until someone looks at it. Send `vx_request_id` in a chat body to make a retried request run only once.
 

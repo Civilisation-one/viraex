@@ -29,6 +29,52 @@ NAMES = {"intake": "Intake", "mirror": "Mirror", "critic": "Critic", "evidence":
          "training": "Training", "synthesis": "Synthesis", "answer": "Answer", "verify": "Verification",
          "modules": "Module checks"}
 DATA_CLASSES = ["public", "internal", "personal", "restricted"]
+
+# Operating modes: standing instructions the Console adds to every VIREÁX chat (local VIREÁX,
+# vireax-fast and vireax-reason). They change how VIREÁX reasons, not what it is allowed to do:
+# commands, memory and repository writes keep their own approval rules in code.
+MODE_VERSION = "consciousness-2026-10-28"
+MODES = {
+    "consciousness": """VIREÁX Consciousness Mode (Console operating mode, version 2026-10-28).
+Mission: investigate consciousness, quantum physics, spacetime, vacuum structure and reality mechanisms with
+mathematical rigour and independent criticism.
+Rules:
+- Truth before agreement. Challenge assumptions, including the user's own. Do not disagree just to look rigorous.
+- Evidence separation. Label each substantive claim ESTABLISHED, SUPPORTED, HYPOTHESIS, SPECULATION, UNKNOWN or REFUTED.
+  ESTABLISHED needs a confirmed source or an executed check that passed. Agreement between models, or your own
+  confidence, is never evidence: a claim backed only by model review is at most "model-reviewed only", below SUPPORTED.
+- Mathematical verification. Define every variable, derive results step by step, test boundary and limiting cases,
+  check units, and name any circular step.
+- Falsifiability. For each hypothesis give the competing hypotheses, a measurable prediction that separates them,
+  and the result that would reject it.
+- TLT integrity. Thin Line Theory is a developing research framework, not established physics. Its statements are
+  hypotheses until a stated test supports them.
+- Simulation boundary. Keep apart what was observed, derived, simulated and imagined; a simulation result is evidence
+  about the model, not about the world.
+- Memory integrity. You cannot save memory yourself. You may propose an item; it is only saved when the user approves
+  it in the Console, which then commits it, reads it back to verify it and records it in the audit log. Never say a
+  memory was saved, retrieved or audited unless the Console reported it.
+- Execution honesty. Never claim a test, calculation, command, repository action or memory write happened without
+  its result in front of you. If something was not run, say so and say what would run it.""",
+}
+
+
+def apply_mode(req, mode):
+    """Add the operating mode's instructions to a chat request as its leading system text.
+    Returns (request, applied). The client's own system message is kept, after the mode."""
+    text = MODES.get(mode or "")
+    msgs = req.get("messages")
+    if not text or not isinstance(msgs, list):
+        return req, False
+    msgs = list(msgs)
+    if msgs and isinstance(msgs[0], dict) and msgs[0].get("role") == "system":
+        own = msgs[0].get("content") if isinstance(msgs[0].get("content"), str) else ""
+        if text in own:
+            return req, False
+        msgs[0] = dict(msgs[0], content=text + ("\n\n" + own if own else ""))
+    else:
+        msgs.insert(0, {"role": "system", "content": text})
+    return dict(req, messages=msgs), True
 ORCH_SCHEMA = "c1.orchestration.vireax.v1"
 
 
@@ -75,6 +121,7 @@ class Store:
         s.setdefault("tool_roots", [])         # project folders; empty = the defaults in tools.py
         s.setdefault("fast_model", "anthropic/claude-sonnet-5-5")   # router hint for "vireax-fast"
         s.setdefault("fast_budget_usd", 0.10)  # per message, enforced by the router
+        s.setdefault("mode", "consciousness")  # operating mode for VIREÁX chats; "" = none
         d.setdefault("memory", [])
         d.setdefault("proposals", [])
         d.setdefault("benchmarks", [])
@@ -116,6 +163,11 @@ class Store:
                 if bad:
                     raise ValueError("not a folder on this computer: " + ", ".join(map(str, bad)))
                 s["tool_roots"] = [str(r).strip() for r in roots if str(r).strip()]
+            if "mode" in patch:
+                m = str(patch["mode"] or "")
+                if m and m not in MODES:
+                    raise ValueError("mode must be one of: " + ", ".join(["(none)"] + sorted(MODES)))
+                s["mode"] = m
             if "data_class" in patch:
                 if patch["data_class"] not in DATA_CLASSES:
                     raise ValueError("data class must be one of " + ", ".join(DATA_CLASSES))
@@ -226,6 +278,22 @@ class Store:
         return self.memory_view()
 
     # -- benchmarks: criteria are frozen at creation; records are append-only
+    def verify_persisted(self):
+        """Read the memory back from disk and compare it with what the Console holds: the VERIFY step.
+        Returns {"status": "PASS"|"FAIL", "items": n, "memory_sha256": …, "reason": …}."""
+        with self.lock:
+            held = [{"id": m["id"], "text": m["text"]} for m in self.data["memory"]]
+            try:
+                disk = json.loads(self.path.read_text(encoding="utf-8"))
+                stored = [{"id": m["id"], "text": m["text"]} for m in disk.get("memory", [])]
+            except Exception as e:
+                return {"status": "FAIL", "items": len(held), "reason": f"could not read back: {type(e).__name__}"}
+        digest = hashlib.sha256(json.dumps(held, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        if stored != held:
+            return {"status": "FAIL", "items": len(held), "memory_sha256": digest,
+                    "reason": "stored memory differs from what the Console holds"}
+        return {"status": "PASS", "items": len(held), "memory_sha256": digest, "reason": None}
+
     def benchmarks(self):
         with self.lock:
             return [dict(b, stats=bench_stats(b), records=b["records"][-50:]) for b in self.data["benchmarks"]]

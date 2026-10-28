@@ -213,10 +213,35 @@ class NexusSlice(unittest.TestCase):
         mid = view["approved"][-1]["id"]
         st, _ = call(self.port, "POST", "/reason/memory", {"action": "delete", "id": mid})
         self.assertEqual(st, 200)
-        ev = [e for e in self.events()["events"] if e["eventType"].startswith("memory.")][-2:]
-        self.assertEqual([e["eventType"] for e in ev], ["memory.add", "memory.delete"])
+        ev = [e for e in self.events()["events"] if e["eventType"].startswith("memory.")][-4:]
+        self.assertEqual([e["eventType"] for e in ev], ["memory.add", "memory.verify", "memory.delete", "memory.verify"])
         self.assertEqual(ev[0]["payload"]["content_sha256"], nexus.content_hash("PRIVATE-MEMORY prefers SI units"))
+        self.assertEqual([ev[1]["payload"]["status"], ev[3]["payload"]["status"]], ["PASS", "PASS"])
         self.assertNotIn("PRIVATE-MEMORY", Path(self.data.name, "audit.jsonl").read_text("utf-8"))
+
+    def test_memory_write_is_read_back_and_audited(self):
+        st, view = call(self.port, "POST", "/reason/memory", {"action": "add", "text": "uses Planck units"})
+        self.assertEqual(st, 200, view)
+        v = view["verify"]
+        self.assertEqual(v["status"], "PASS")
+        self.assertIsNotNone(v["audit_event"])
+        stored = json.loads(Path(self.data.name, "reasoner.json").read_text("utf-8"))["memory"]
+        self.assertIn("uses Planck units", [m["text"] for m in stored])
+
+    def test_consciousness_mode_reaches_vireax_and_can_be_switched_off(self):
+        st, cfg = call(self.port, "GET", "/reason/config")
+        self.assertEqual(cfg["settings"]["mode"], "consciousness")      # on by default
+        self.assertEqual(reason(self.port, "req-mode-on")[0], 200)
+        sent = Orch.runs[-1]["user_instructions"]
+        self.assertIn("VIREÁX Consciousness Mode", sent)
+        self.assertIn("REFUTED", sent)
+        self.assertEqual(call(self.port, "POST", "/reason/config", {"mode": ""})[0], 200)
+        try:
+            self.assertEqual(reason(self.port, "req-mode-off")[0], 200)
+            self.assertNotIn("Consciousness Mode", Orch.runs[-1].get("user_instructions", ""))
+            self.assertEqual(call(self.port, "POST", "/reason/config", {"mode": "telepathy"})[0], 400)
+        finally:
+            call(self.port, "POST", "/reason/config", {"mode": "consciousness"})
 
     def test_nexus_endpoints_need_the_token(self):
         self.assertEqual(call(self.port, "GET", "/nexus/status", token="wrong")[0], 401)

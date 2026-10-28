@@ -870,7 +870,16 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/reason/config":
                     return self._json(200, {"settings": REASON_STORE.update_settings(act)})
                 if path == "/reason/memory":
-                    return self._json(200, REASON_STORE.memory_action(act, audit=audit_memory))
+                    view = REASON_STORE.memory_action(act, audit=audit_memory)
+                    # VERIFY: read the store back from disk; AUDIT: record the result either way.
+                    v = REASON_STORE.verify_persisted()
+                    ev = audit_try("memory.verify", {"action": str(act.get("action")), "status": v["status"],
+                                                     "items": v["items"], "memory_sha256": v.get("memory_sha256"),
+                                                     "reason": v.get("reason")})
+                    view["verify"] = dict(v, audit_event=ev["id"] if ev else None)
+                    if v["status"] != "PASS":
+                        view["error"] = f"The change was made but reading it back failed: {v['reason']}. Check reasoner.json."
+                    return self._json(200 if v["status"] == "PASS" else 500, view)
                 return self._json(200, {"benchmarks": REASON_STORE.bench_action(act)})
             except nexus.AuditError as e:
                 return self._json(503, {"error": f"Not saved: the audit log couldn't record this change ({e.code}). "
@@ -911,6 +920,11 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             req = {}
         model = str(req.get("model") or "")
+        # VIREÁX's operating mode (Settings → Reasoner) goes to every VIREÁX model, never to provider models.
+        if model.lower() in (reasoner.MODEL_ID, fast.MODEL_ID) or provider_for(None, model) == "other":
+            req, applied = reasoner.apply_mode(req, REASON_STORE.settings().get("mode"))
+            if applied:
+                body = json.dumps(req, ensure_ascii=False).encode()
         if model.lower() == reasoner.MODEL_ID:
             return self._reason(req)
         if model.lower() == fast.MODEL_ID:
