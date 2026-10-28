@@ -168,9 +168,13 @@ class Store:
             self.save()
         return made
 
-    def memory_action(self, act):
-        """Every change here is an explicit user action from the app. Returns the new view."""
+    def memory_action(self, act, audit=None):
+        """Every change here is an explicit user action from the app. Returns the new view.
+
+        audit(kind, id, text) is called after the change is validated and before anything is changed.
+        If it raises, nothing changes: a memory commit needs a durable audit record first."""
         kind, mid = act.get("action"), act.get("id")
+        record = audit or (lambda *a: None)
         with self.lock:
             props, mem = self.data["proposals"], self.data["memory"]
             if kind == "approve":
@@ -178,6 +182,9 @@ class Store:
                 if not p:
                     raise KeyError("no such proposal")
                 text = str(act.get("text") or p["text"]).strip()   # user may edit before approving
+                if not text:
+                    raise ValueError("empty memory")
+                record("approve", mid, text)
                 props.remove(p)
                 mem.append({"id": "m_" + secrets.token_hex(4), "text": text, "at": time.time(),
                             "approved_at": time.time(), "source": p.get("source")})
@@ -185,11 +192,13 @@ class Store:
                 p = next((x for x in props if x["id"] == mid), None)
                 if not p:
                     raise KeyError("no such proposal")
+                record("reject", mid, p["text"])
                 props.remove(p)
             elif kind == "add":
                 text = str(act.get("text") or "").strip()
                 if not text:
                     raise ValueError("empty memory")
+                record("add", None, text[:500])
                 mem.append({"id": "m_" + secrets.token_hex(4), "text": text[:500], "at": time.time(),
                             "approved_at": time.time(), "source": "user"})
             elif kind == "edit":
@@ -199,13 +208,16 @@ class Store:
                 text = str(act.get("text") or "").strip()
                 if not text:
                     raise ValueError("empty memory")
+                record("edit", mid, text[:500])
                 m["text"], m["edited_at"] = text[:500], time.time()
             elif kind == "delete":
                 m = next((x for x in mem if x["id"] == mid), None)
                 if not m:
                     raise KeyError("no such memory")
+                record("delete", mid, m["text"])
                 mem.remove(m)
             elif kind == "clear":
+                record("clear", None, "\n".join(x["text"] for x in mem))
                 mem.clear()
                 props.clear()
             else:

@@ -1,0 +1,84 @@
+{
+ "source": "civ-intelligence-layer@7b0a88a contracts/src/audit.ts",
+ "head": {
+  "sequence": 3,
+  "hash": "f00a681abcbdf71faf21369dce93c1c3ba740e639b5fa91cc37fe73a5591c680"
+ },
+ "events": [
+  {
+   "id": "vireax-console:1",
+   "schemaVersion": "1.0",
+   "createdAt": "2026-10-28T06:00:00.000Z",
+   "sequence": 1,
+   "serviceId": "vireax-console",
+   "eventType": "nexus.run.requested",
+   "payload": {
+    "run_id": "console_abc",
+    "data_class": "personal",
+    "n": 3,
+    "cost": 0.1,
+    "tiny": 1e-7,
+    "big": 1e+21,
+    "neg": -2.5,
+    "ok": true,
+    "none": null
+   },
+   "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+   "actorId": "console-owner",
+   "transactionId": "console_abc",
+   "hash": "833310a373f9df89d07e223447447b88e5d149ee611b9ee83f7a82815c042ab4"
+  },
+  {
+   "id": "vireax-console:2",
+   "schemaVersion": "1.0",
+   "createdAt": "2026-10-28T06:00:00.000Z",
+   "sequence": 2,
+   "serviceId": "vireax-console",
+   "eventType": "memory.approved",
+   "payload": {
+    "text_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "note": "Zażółć gęślą jaźń — VIREÁX   \"q\" \\ \n\t\u0001 😀",
+    "list": [
+     1,
+     "x",
+     {
+      "b": 2,
+      "a": 1
+     }
+    ]
+   },
+   "previousHash": "833310a373f9df89d07e223447447b88e5d149ee611b9ee83f7a82815c042ab4",
+   "hash": "417a3a1bfb5b566ab279f9d20231cec6e51644c8968fb83f828c6651eac2386d"
+  },
+  {
+   "id": "vireax-console:3",
+   "schemaVersion": "1.0",
+   "createdAt": "2026-10-28T06:00:00.000Z",
+   "sequence": 3,
+   "serviceId": "vireax-console",
+   "eventType": "nexus.run.completed",
+   "payload": {
+    "calls": [
+     {
+      "receipt_ref": "r1",
+      "charged_usd": 0.00123
+     }
+    ],
+    "answer_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "objections": {
+     "upheld": 1,
+     "answered": 0,
+     "unresolved": 2
+    }
+   },
+   "previousHash": "417a3a1bfb5b566ab279f9d20231cec6e51644c8968fb83f828c6651eac2386d",
+   "transactionId": "console_abc",
+   "hash": "f00a681abcbdf71faf21369dce93c1c3ba740e639b5fa91cc37fe73a5591c680"
+  }
+ ],
+ "canonical": [
+  "{\"actorId\":\"console-owner\",\"createdAt\":\"2026-10-28T06:00:00.000Z\",\"eventType\":\"nexus.run.requested\",\"hash\":\"833310a373f9df89d07e223447447b88e5d149ee611b9ee83f7a82815c042ab4\",\"id\":\"vireax-console:1\",\"payload\":{\"big\":1e+21,\"cost\":0.1,\"data_class\":\"personal\",\"n\":3,\"neg\":-2.5,\"none\":null,\"ok\":true,\"run_id\":\"console_abc\",\"tiny\":1e-7},\"previousHash\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"schemaVersion\":\"1.0\",\"sequence\":1,\"serviceId\":\"vireax-console\",\"transactionId\":\"console_abc\"}",
+  "{\"createdAt\":\"2026-10-28T06:00:00.000Z\",\"eventType\":\"memory.approved\",\"hash\":\"417a3a1bfb5b566ab279f9d20231cec6e51644c8968fb83f828c6651eac2386d\",\"id\":\"vireax-console:2\",\"payload\":{\"list\":[1,\"x\",{\"a\":1,\"b\":2}],\"note\":\"Zażółć gęślą jaźń — VIREÁX   \\\"q\\\" \\\\ \\n\\t\\u0001 😀\",\"text_sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"},\"previousHash\":\"833310a373f9df89d07e223447447b88e5d149ee611b9ee83f7a82815c042ab4\",\"schemaVersion\":\"1.0\",\"sequence\":2,\"serviceId\":\"vireax-console\"}",
+  "{\"createdAt\":\"2026-10-28T06:00:00.000Z\",\"eventType\":\"nexus.run.completed\",\"hash\":\"f00a681abcbdf71faf21369dce93c1c3ba740e639b5fa91cc37fe73a5591c680\",\"id\":\"vireax-console:3\",\"payload\":{\"answer_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"calls\":[{\"charged_usd\":0.00123,\"receipt_ref\":\"r1\"}],\"objections\":{\"answered\":0,\"unresolved\":2,\"upheld\":1}},\"previousHash\":\"417a3a1bfb5b566ab279f9d20231cec6e51644c8968fb83f828c6651eac2386d\",\"schemaVersion\":\"1.0\",\"sequence\":3,\"serviceId\":\"vireax-console\",\"transactionId\":\"console_abc\"}"
+ ]
+}
