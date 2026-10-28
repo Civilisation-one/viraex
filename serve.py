@@ -67,6 +67,7 @@ import reasoner
 import research
 import tools
 import fast
+import nexus
 
 # Windows: console/log output may default to a legacy code page that can't print "Á" or "→".
 for _stream in (sys.stdout, sys.stderr):
@@ -91,6 +92,8 @@ CONFIG_FILE = DATA / "console.json"
 USAGE_FILE = Path(os.environ.get("USAGE_FILE", DATA / "usage.json"))
 REASONER_FILE = DATA / "reasoner.json"
 RESEARCH_FILE = DATA / "research.json"
+AUDIT_FILE = Path(os.environ.get("AUDIT_FILE", DATA / "audit.jsonl"))
+AUDIT_CHECKPOINT = os.environ.get("AUDIT_CHECKPOINT") or None   # put on separate storage to detect truncation
 
 PROVIDERS = ["anthropic", "openai", "google", "mistral", "xai", "deepseek"]
 NAMES = {"anthropic": "Anthropic", "openai": "OpenAI", "google": "Google Gemini",
@@ -562,6 +565,23 @@ RESEARCH = research.Store(RESEARCH_FILE)
 ORCH = reasoner.Orchestrator(os.environ.get("ORCH_URL", ""), os.environ.get("ORCH_TOKEN", ""))
 ACTOR_ID = os.environ.get("VIREAX_ACTOR_ID", "console-owner")
 ROUTER = fast.RouterClient(os.environ.get("ROUTER_URL", "http://127.0.0.1:8700"), os.environ.get("ROUTER_TOKEN", ""))
+AUDIT = nexus.AuditLog(AUDIT_FILE, AUDIT_CHECKPOINT)
+RUN_ID_RE = re.compile(r"^[\w.:\-]{1,100}$")
+
+
+def audit_try(event_type, payload, transaction_id=None):
+    """Best-effort audit for refusals and failures: the refusal stands whether or not it is recorded."""
+    try:
+        return AUDIT.append(event_type, payload, actor_id=ACTOR_ID, transaction_id=transaction_id)
+    except nexus.AuditError as e:
+        sys.stderr.write(f"audit: {event_type} not recorded ({e.code})\n")
+        return None
+
+
+def audit_memory(kind, mid, text):
+    """Memory changes are commits: no durable audit record, no change (raises nexus.AuditError)."""
+    AUDIT.append("memory." + kind, {"memory_id": mid, "content_sha256": nexus.content_hash(text),
+                                    "chars": len(text or "")}, actor_id=ACTOR_ID)
 
 
 # ---------------------------------------------------------------- static assets
@@ -743,6 +763,20 @@ class Handler(BaseHTTPRequestHandler):
                 cost = 0.0
             reason = budget_block(prov, cost)
             return self._json(200, {"allowed": reason is None, "reason": reason, "provider": prov})
+        if path.startswith("/nexus/"):
+            if not self._authed():
+                return self._deny()
+            q = urllib.parse.parse_qs(url.query)
+            if path == "/nexus/status":
+                return self._json(200, nexus.integration_status(AUDIT, ORCH, ROUTER, RESEARCH, REASON_STORE.settings()))
+            if path == "/nexus/audit":
+                try:
+                    limit = int((q.get("limit") or ["50"])[0])
+                except ValueError:
+                    limit = 50
+                return self._json(200, {"status": AUDIT.status(), "verify": AUDIT.verify(),
+                                        "events": AUDIT.tail(limit, (q.get("run") or [None])[0])})
+            return self._json(404, {"error": "unknown Nexus endpoint"})
         if path == "/reason/config":
             if not self._authed():
                 return self._deny()
@@ -836,8 +870,12 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/reason/config":
                     return self._json(200, {"settings": REASON_STORE.update_settings(act)})
                 if path == "/reason/memory":
-                    return self._json(200, REASON_STORE.memory_action(act))
+                    return self._json(200, REASON_STORE.memory_action(act, audit=audit_memory))
                 return self._json(200, {"benchmarks": REASON_STORE.bench_action(act)})
+            except nexus.AuditError as e:
+                return self._json(503, {"error": f"Not saved: the audit log couldn't record this change ({e.code}). "
+                                                 "Memory changes need an audit record. Check GET /nexus/audit.",
+                                        "audit": e.code})
             except KeyError as e:
                 return self._json(404, {"error": str(e).strip("'")})
             except (ValueError, TypeError) as e:
@@ -988,16 +1026,45 @@ class Handler(BaseHTTPRequestHandler):
         stream = bool(req.get("stream"))
         budget = float(settings.get("run_budget_usd", 0.5))
         # The Console's own spending controls still apply: refuse a run that could exceed them.
+        # The client may name the run (vx_request_id) so a retried request can't run and spend twice.
+        client_id = str(req.get("vx_request_id") or "")
+        if client_id and not RUN_ID_RE.match(client_id):
+            return self._json(400, {"error": "vx_request_id may use letters, digits and . : _ - (1–100 characters)"})
         reason = budget_block("other", budget)   # global limits; the router enforces per-provider ones
         if reason:
+            audit_try("nexus.run.denied", {"reason": "budget", "detail": reason[:300]}, client_id or None)
             return self._json(429, {"error": reason}) if not stream else self._sse_start() or self._sse_end({"error": reason})
         task_id = str(req.get("vx_research") or "")
         if task_id and not RESEARCH.exists(task_id):
+            audit_try("nexus.run.denied", {"reason": "research_task_missing", "research_task": task_id[:100]}, client_id or None)
             return self._json(404, {"error": "That research task no longer exists. Pick another under Settings → Research."})
         try:
             request, notes = reasoner.build_request(msgs, settings, REASON_STORE.approved_memory(), ACTOR_ID)
         except Exception as e:
+            audit_try("nexus.run.denied", {"reason": "invalid_request", "detail": str(e)[:300]}, client_id or None)
             return self._json(400, {"error": f"Couldn't build the reasoning request: {e}"})
+        if client_id:
+            request["run_id"] = "console_" + client_id
+        run_id = request["run_id"]
+        if not AUDIT.claim_run(run_id):
+            return self._json(409, {"error": f"Run {client_id or run_id} was already submitted. Its record is under "
+                                             f"GET /nexus/audit?run={run_id}.", "run_id": run_id})
+        # No run without a durable record that it was asked for: refuse if the audit log can't take it.
+        question = next((m.get("content") for m in reversed(msgs) if m.get("role") == "user"), "")
+        try:
+            requested = AUDIT.append("nexus.run.requested", {
+                "data_class": request.get("data_classification"),
+                "question_sha256": nexus.content_hash(question),
+                "messages": len(request.get("conversation") or []),
+                "approved_memory_refs": [m["ref"] for m in request.get("approved_memory") or []],
+                "research_task": task_id or None,
+                "budget": request.get("budget"),
+                "role_models": (request.get("options") or {}).get("role_models") or {},
+            }, actor_id=ACTOR_ID, transaction_id=run_id)
+        except nexus.AuditError as e:
+            AUDIT.release_run(run_id)
+            return self._json(503, {"error": f"Not run: the audit log couldn't record the request ({e.code}). "
+                                             "Check GET /nexus/audit.", "audit": e.code})
         if task_id:
             # Research Mode is read-only: the task's question and current claims go in as context; nothing runs.
             ctx = RESEARCH.context_for(task_id)
@@ -1021,9 +1088,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             result = ORCH.run(request, emit, timeout=int(settings.get("run_timeout_s", 180)) + 30)
         except (BrokenPipeError, ConnectionResetError):
+            audit_try("nexus.run.failed", {"reason": "client_disconnected"}, run_id)
             return
         except reasoner.OrchestrationError as e:
+            audit_try("nexus.run.failed", {"reason": "orchestration_error", "detail": str(e)[:300]}, run_id)
             return self._sse_end({"error": str(e)}) if stream else self._json(502, {"error": str(e)})
+        except Exception as e:   # malformed stream, timeout inside the reader …
+            audit_try("nexus.run.failed", {"reason": "error", "detail": f"{type(e).__name__}: {e}"[:300]}, run_id)
+            msg = f"Reasoning run failed: {type(e).__name__}: {e}"
+            return self._sse_end({"error": msg}) if stream else self._json(502, {"error": msg})
 
         # Record each routed call in the Console's ledger so its budgets see the spend.
         for c in reasoner.as_list(result.get("calls")):
@@ -1043,12 +1116,19 @@ class Handler(BaseHTTPRequestHandler):
             msg = f"Reasoning run {result.get('outcome', 'failed')}: {err.get('message') or err.get('code') or 'no answer'}"
             if err.get("code") == "NO_ELIGIBLE_MODEL":
                 msg += " — the router has no model it may use for this request. Check the router's provider keys and policy."
+            audit_try("nexus.run.failed", dict(nexus.run_summary(result), reason="not_completed"), run_id)
             return self._sse_end({"error": msg}) if stream else self._json(502, {"error": msg, "result": result})
 
         proposals = REASON_STORE.propose(result.get("memory_proposals"), source=(result.get("task") or {}).get("claim", "")[:120])
         trace = reasoner.trace_from(result, proposals, notes)
+        done = audit_try("nexus.run.completed", nexus.run_summary(result), run_id)
+        # The answer is advisory and already paid for, so it is returned either way; the trace says
+        # plainly whether its completion record exists.
+        trace["audit"] = {"run_id": run_id, "requested": requested["id"],
+                          "completed": done["id"] if done else None,
+                          "head": done["hash"] if done else None,
+                          "status": nexus.PASS if done else nexus.FAIL}
         if task_id:
-            question = next((m.get("content") for m in reversed(msgs) if m.get("role") == "user"), "")
             try:
                 run = RESEARCH.record_reason_run(task_id, question, result)
                 trace["research"] = {"task": task_id, "run": run["id"]}
@@ -1506,6 +1586,12 @@ if __name__ == "__main__":
           + (f"MKONE router at {ROUTER.url}" if ROUTER.configured else "not connected (set ROUTER_TOKEN)"))
     print(f"  reasoner:      model \"{reasoner.MODEL_ID}\" → "
           + (f"orchestration at {ORCH.url}" if ORCH.configured else "not connected (set ORCH_URL and ORCH_TOKEN)"))
+    st = AUDIT.status()
+    print(f"  audit:         {AUDIT_FILE} — {st['events']} event(s), "
+          + ("chain verified" if st["status"] == nexus.PASS
+             else f"FAILED ({st['reason']}): reasoning runs and memory changes are refused until it is repaired"))
+    if st["checkpoint_colocated"]:
+        print("                 checkpoint is next to the log; set AUDIT_CHECKPOINT to separate storage")
     print(f"  provider keys: {', '.join(keys) if keys else 'none yet (add them in the app)'}")
     if os.environ.get("ADMIN_TOKEN") or os.environ.get("USAGE_TOKEN"):
         print("  console token: from environment")

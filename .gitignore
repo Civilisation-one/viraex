@@ -7,3 +7,6 @@ __pycache__/
 reasoner.json
 research.json
 tests/_tmp_data/
+audit.jsonl
+audit.head.json
+audit.head.json.tmp

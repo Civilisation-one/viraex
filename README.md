@@ -56,11 +56,13 @@ To keep it running, use the systemd unit in [`deploy/vireax-console.service`](de
 | `OLLAMA_NUM_CTX` | model's own | Context size Ollama allocates. Lower it (e.g. `8192`) if `ollama ps` shows the model partly on CPU |
 | `ROUTER_URL` / `ROUTER_TOKEN` | `http://127.0.0.1:8700` / none | MKONE router for `vireax-fast`. `start.ps1` reads the token from civ-intelligence-layer's `tokens.json` |
 | `ADMIN_TOKEN` | generated | Console token. If unset, one is generated and saved in `console.json` |
+| `AUDIT_FILE` | `DATA_DIR/audit.jsonl` | Nexus audit log |
+| `AUDIT_CHECKPOINT` | next to the audit log | Audit head checkpoint. Put it on separate storage so a truncated log is detected |
 
 ## Security
 
 - Provider keys live only in `console.json` on the server, written with `0600` permissions. The app shows the last four characters and never receives the full key.
-- `console.json`, `usage.json`, `reasoner.json` and `research.json` are in `.gitignore`. Don't commit them.
+- `console.json`, `usage.json`, `reasoner.json`, `research.json` and the audit log are in `.gitignore`. Don't commit them.
 - Chats, key changes, budget changes, ingest and reset all need the console token (`X-Console-Token` header).
 
 ## API for VIREÁX / GIR
@@ -148,6 +150,19 @@ python3 research_checks/kuramoto_honeycomb.py   # needs numpy
 All need the console token. Data lives in `research.json` next to `console.json`, written with `0600` permissions and ignored by git.
 
 [`docs/audit-mirrorme-pr70-pr74.md`](docs/audit-mirrorme-pr70-pr74.md) records why Research Mode builds on `vireax-reason` and not on MirrorME's critic-panel adapters.
+
+## Nexus audit
+
+Every `vireax-reason` run and every memory change is written to a tamper-evident audit log before it happens, in the shared VXP-INT-001 `AuditEvent` format from [civ-intelligence-layer](https://github.com/Civilisation-one/civ-intelligence-layer) (`contracts/`), so either side can verify it. A run gets one id from the phone through orchestration to each router receipt, and is recorded as requested, then completed, failed or denied. The log keeps hashes, counts, models and receipts — never the question, the answer or memory text.
+
+If the log fails verification or can't be written, reasoning runs and memory changes are refused until someone looks at it. Send `vx_request_id` in a chat body to make a retried request run only once.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /nexus/status` | Measured state of each connection (audit, orchestration, router, research): PASS, FAIL, UNAVAILABLE, SKIPPED or ERROR |
+| `GET /nexus/audit?limit=50&run=…` | Recent audit events, optionally for one run, with a fresh verification of the whole chain |
+
+Both need the console token. Design and open gaps: [`docs/NEXUS_INTEGRATION_ARCHITECTURE.md`](docs/NEXUS_INTEGRATION_ARCHITECTURE.md), [`docs/NEXUS_MISSING_ELEMENTS.md`](docs/NEXUS_MISSING_ELEMENTS.md).
 
 ## Prices
 
