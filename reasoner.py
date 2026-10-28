@@ -25,6 +25,7 @@ import urllib.request
 from pathlib import Path
 
 import memtx
+import nexus
 
 MODEL_ID = "vireax-reason"
 STAGES = ["intake", "mirror", "critic", "evidence", "decision", "training", "synthesis", "answer"]
@@ -40,8 +41,18 @@ def _sha(text):
     return hashlib.sha256(str(text or "").encode("utf-8")).hexdigest()
 
 
-def _no_audit(*_a):
-    return {}
+def _require_audit(audit):
+    """No audit record, no change: a consequential memory operation needs an audit callback that durably
+    records the event and returns it with its id. Anything else refuses the change before it happens."""
+    if not callable(audit):
+        raise nexus.AuditError("audit_required", "memory changes need a durable audit record; no audit log was given")
+
+    def record(event_type, payload, transaction_id):
+        ev = audit(event_type, payload, transaction_id)
+        if not isinstance(ev, dict) or not isinstance(ev.get("id"), str) or not ev["id"]:
+            raise nexus.AuditError("audit_not_confirmed", f"{event_type} was not confirmed as recorded")
+        return ev
+    return record
 
 
 def _audit_or_none(audit, event_type, payload, transaction_id):
@@ -68,7 +79,21 @@ def _write_private(path, obj):
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=1, ensure_ascii=False)
-    os.replace(tmp, path)
+        f.flush()
+        os.fsync(f.fileno())          # the new contents are on disk before they replace the old file
+    os.replace(tmp, path)             # atomic: readers see the old file or the new one, never a mix
+    _fsync_dir(path.parent)           # and the rename itself survives a power cut
+
+
+def _fsync_dir(d):
+    """Persist a rename. POSIX only; on Windows os.replace is the strongest guarantee available here."""
+    if os.name == "nt":
+        return
+    fd = os.open(d, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 class Store:
@@ -77,10 +102,22 @@ class Store:
     def __init__(self, path, member_id="console-owner"):
         self.path = Path(path)
         self.lock = threading.RLock()
-        try:
-            self.data = json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception:
-            self.data = {}
+        self.load_error = None       # set when reasoner.json exists but can't be read; memory changes are then refused
+        self.data = {}
+        if self.path.exists():
+            try:
+                self.data = json.loads(self.path.read_text(encoding="utf-8"))
+                if not isinstance(self.data, dict):
+                    raise ValueError("not a JSON object")
+            except Exception as e:
+                # Never start empty over the user's data: keep the unreadable file aside and fail closed.
+                aside = self.path.with_name(f"{self.path.name}.corrupt-{int(time.time())}")
+                try:
+                    os.replace(self.path, aside)
+                except OSError:
+                    aside = self.path
+                self.load_error = {"reason": f"{type(e).__name__}: {e}"[:200], "preserved_as": str(aside)}
+                self.data = {}
         d = self.data
         d.setdefault("settings", {})
         s = d["settings"]
@@ -102,6 +139,8 @@ class Store:
         d.setdefault("memory_tx", [])            # VXP-INT-001 MemoryTransaction records
         d.setdefault("memory_approvals", [])     # VXP-INT-001 ApprovalRecord records
         d.setdefault("memory_verifications", [])  # VXP-INT-001 VerificationResult records (readback)
+        d.setdefault("memory_recoveries", [])     # decisions on approvals that never reached a commit
+        d.setdefault("memory_tx_archive", [])     # compact commitments of pruned, superseded transactions
         self.member_id = member_id
         d.setdefault("benchmarks", [])
 
@@ -224,13 +263,23 @@ class Store:
                 return
         txs.append(tx)
 
-    def _trim_tx(self, keep=500):
+    TX_KEEP = 500   # superseded terminal transactions kept in full; live ones are always kept
+
+    def _trim_tx(self, keep=None):
+        keep = self.TX_KEEP if keep is None else keep
         txs = self.data["memory_tx"]
-        terminal = [t for t in txs if t["state"] in memtx.TERMINAL]
+        # Never prune what verifies current state: the commit behind every stored memory item and every
+        # transaction a pending proposal points to. Only superseded history is trimmed.
+        live = {m.get("tx") for m in self.data["memory"]} | {p.get("tx") for p in self.data["proposals"]}
+        terminal = [t for t in txs if t["state"] in memtx.TERMINAL and t["id"] not in live]
         drop = {t["id"] for t in terminal[:-keep]} if len(terminal) > keep else set()
+        # Pruned history keeps a compact commitment (id, state, content hash, approval) so old audit events
+        # still resolve against something; the full record (and any text) is what is dropped.
+        self.data["memory_tx_archive"] += [{"id": t["id"], "state": t["state"], "contentSha256": t["contentSha256"],
+                                            "approvalId": t.get("approvalId")} for t in txs if t["id"] in drop]
         self.data["memory_tx"] = [t for t in txs if t["id"] not in drop]
-        live = {t.get("approvalId") for t in self.data["memory_tx"]}
-        self.data["memory_approvals"] = [a for a in self.data["memory_approvals"] if a["id"] in live]
+        kept = {t.get("approvalId") for t in self.data["memory_tx"]}
+        self.data["memory_approvals"] = [a for a in self.data["memory_approvals"] if a["id"] in kept]
 
     def _redact(self, memory_ids):
         """A deleted memory leaves no text behind in earlier transactions; their hashes remain as proof."""
@@ -281,7 +330,7 @@ class Store:
         dry = memtx.transition(work, "commit", dict(ctx, auditDurable=True))   # refuse before writing audit
         if not dry["ok"]:
             raise memtx.TransactionError(dry["reasonCode"])
-        record = audit or _no_audit
+        record = _require_audit(audit)
         ev_a = record("memory.approval", {"approval_id": approval["id"], "approver_id": member_id,
                                           "proposer_id": work["proposerId"], "policy_version": approval["policyVersion"],
                                           "tx_content_sha256": work["contentSha256"], "expires_at": approval["expiresAt"],
@@ -293,7 +342,7 @@ class Store:
             mutate()
             memtx.apply(work, "commit", dict(ctx, auditDurable=True))
             work["approvalId"] = approval["id"]
-            work["auditEventIds"] += [e["id"] for e in (ev_a, ev_c) if e.get("id")]
+            work["auditEventIds"] += [ev_a["id"], ev_c["id"]]
             self._put_tx(work)
             self.data["memory_approvals"].append(approval)
             if supersedes:
@@ -309,7 +358,7 @@ class Store:
             _audit_or_none(audit, "memory.commit_failed", {"transaction_id": work["id"]}, work["id"])
             raise
         reason = self._readback(work)
-        ver = memtx.new_verification(work, "fail" if reason else "pass", [ev_c["id"]] if ev_c.get("id") else [], reason)
+        ver = memtx.new_verification(work, "fail" if reason else "pass", [ev_c["id"]], reason)
         ev_v = _audit_or_none(audit, "memory.verify", {"verification_id": ver["id"], "status": ver["status"],
                                                        "reason": reason, "verifier_id": ver["verifierId"]}, work["id"])
         with self.lock:
@@ -329,8 +378,14 @@ class Store:
         The approval and commit records are written before anything changes; if either raises, nothing changes."""
         kind, mid = act.get("action"), act.get("id")
         member = member_id or self.member_id
+        if self.load_error:
+            raise memtx.TransactionError("store_load_failed", "reasoner.json could not be read; it was kept as "
+                                         f"{self.load_error['preserved_as']}. Restore it and restart.")
         with self.lock:
             props, mem = self.data["proposals"], self.data["memory"]
+            if kind == "resolve_recovery":
+                self._resolve_recovery(act.get("approval_id"), act.get("audit_events") or [], member, audit)
+                return self.memory_view()
             if kind == "approve":
                 p = next((x for x in props if x["id"] == mid), None)
                 if not p:
@@ -360,14 +415,13 @@ class Store:
                 if not p:
                     raise KeyError("no such proposal")
                 tx = self._tx(p.get("tx"))
-                ev = (audit or _no_audit)("memory.reject", {"memory_id": mid, "content_sha256": _sha(p["text"]),
+                ev = _require_audit(audit)("memory.reject", {"memory_id": mid, "content_sha256": _sha(p["text"]),
                                                              "chars": len(p["text"]), "transaction_id": tx and tx["id"]},
                                           tx and tx["id"])
                 props.remove(p)
                 if tx and tx["state"] not in memtx.TERMINAL:
                     memtx.apply(tx, "reject", {})
-                    if ev.get("id"):
-                        tx["auditEventIds"].append(ev["id"])
+                    tx["auditEventIds"].append(ev["id"])
                 self.save()
             elif kind == "add":
                 text = str(act.get("text") or "").strip()[:500]
@@ -419,7 +473,51 @@ class Store:
                 raise ValueError("action must be approve, reject, add, edit, delete or clear")
         return self.memory_view()
 
-    def transactions_view(self):
+    # -- approvals that never reached a commit (crash or failure between audit and save)
+    def unresolved_approvals(self, audit_events):
+        """Approval events in the audit log whose transaction was never committed here and that nobody has
+        resolved yet. Because the commit saves the transaction state and the memory change in one atomic
+        write, "not committed on disk" means the change was not applied."""
+        with self.lock:
+            resolved = {r["approvalId"] for r in self.data["memory_recoveries"]}
+            committed = {t["id"] for t in self.data["memory_tx"] + self.data["memory_tx_archive"]
+                         if t["state"] == "committed"}
+            commits = {e.get("transactionId") for e in audit_events or []
+                       if str(e.get("eventType", "")).startswith("memory.") and e.get("eventType") not in
+                       ("memory.approval", "memory.proposed", "memory.verify", "memory.commit_failed",
+                        "memory.recovery", "memory.reject")}
+            failed = {e.get("transactionId") for e in audit_events or [] if e.get("eventType") == "memory.commit_failed"}
+            out = []
+            for e in audit_events or []:
+                if e.get("eventType") != "memory.approval":
+                    continue
+                aid, tid = (e.get("payload") or {}).get("approval_id"), e.get("transactionId")
+                if not aid or aid in resolved or tid in committed:
+                    continue
+                out.append({"approval_id": aid, "transaction_id": tid, "audit_event_id": e.get("id"),
+                            "commit_event_recorded": tid in commits, "commit_failure_recorded": tid in failed,
+                            "approved_at": e.get("createdAt")})
+            return out
+
+    def _resolve_recovery(self, approval_id, audit_events, member, audit):
+        """Close an approval that never reached a commit. Checks the change was not applied, records the
+        decision, and never replays it: to apply the change the member approves it again (a new approval)."""
+        record = _require_audit(audit)
+        hit = next((u for u in self.unresolved_approvals(audit_events) if u["approval_id"] == approval_id), None)
+        if not hit:
+            raise KeyError("no unresolved approval with that id")
+        tid = hit["transaction_id"]
+        if any(m.get("tx") == tid for m in self.data["memory"]):
+            raise memtx.TransactionError("recovery_state_inconsistent",
+                                         "memory is bound to a transaction that is not committed; inspect before resolving")
+        ev = record("memory.recovery", {"approval_id": approval_id, "transaction_id": tid, "outcome": "not_applied",
+                                        "reapproval_required": True, "resolved_by": member}, tid)
+        self.data["memory_recoveries"].append({"approvalId": approval_id, "transactionId": tid, "outcome": "not_applied",
+                                               "resolvedBy": member, "resolvedAt": memtx.iso(time.time()),
+                                               "auditEventId": ev["id"]})
+        self.save()
+
+    def transactions_view(self, audit_events=None):
         """Contract records for the member: transactions (without memory text), approvals, verifications."""
         with self.lock:
             txs = self.data["memory_tx"]
@@ -427,9 +525,11 @@ class Store:
                     "transactions": [memtx.public(t) for t in reversed(txs)],
                     "approvals": json.loads(json.dumps(self.data["memory_approvals"])),
                     "verifications": json.loads(json.dumps(self.data["memory_verifications"][-100:])),
-                    "integrity": self.memory_integrity()}
+                    "recoveries": json.loads(json.dumps(self.data["memory_recoveries"])),
+                    "unresolved_approvals": self.unresolved_approvals(audit_events),
+                    "integrity": self.memory_integrity(audit_events)}
 
-    def memory_integrity(self):
+    def memory_integrity(self, audit_events=None):
         """Measured, not assumed: transaction hashes recomputed, every memory item traced to a committed
         transaction, and readback failures counted. Items saved before transactions existed are reported."""
         with self.lock:
@@ -445,9 +545,11 @@ class Store:
                 if isinstance(c, dict) and "text" in c and memtx.content_sha256(dict(c, text=m.get("text"))) != by_id[m["tx"]]["contentSha256"]:
                     changed.append(m["id"])
             recovery = [t["id"] for t in txs if t["state"] in ("recovery_required", "recovery_verified")]
-            return {"ok": h["ok"] and not unbound and not changed and not recovery, "transactions": h["checked"],
-                    "redacted": h["redacted"], "hash_mismatch": h["mismatched"], "memory_without_commit": unbound,
-                    "memory_content_mismatch": changed, "recovery_required": recovery, "legacy_untracked": untracked}
+            orphans = [u["approval_id"] for u in self.unresolved_approvals(audit_events)] if audit_events is not None else []
+            return {"ok": h["ok"] and not unbound and not changed and not recovery and not orphans and not self.load_error,
+                    "transactions": h["checked"], "redacted": h["redacted"], "hash_mismatch": h["mismatched"],
+                    "memory_without_commit": unbound, "memory_content_mismatch": changed, "recovery_required": recovery,
+                    "unresolved_approvals": orphans, "legacy_untracked": untracked, "load_error": self.load_error}
 
     # -- benchmarks: criteria are frozen at creation; records are append-only
     def benchmarks(self):

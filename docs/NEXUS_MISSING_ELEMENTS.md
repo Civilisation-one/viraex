@@ -1,7 +1,7 @@
-# VIREÁX Nexus — Missing Elements Register (v0.3)
+# VIREÁX Nexus — Missing Elements Register (v0.4)
 
 **Snapshot date:** 2026-10-28
-**Status:** v0.2 added source-level and test evidence for the rows marked **PASS** or **PARTIAL** (see [Evidence for v0.2](#evidence-for-v02)); v0.3 adds contract-bound memory transactions (see [Evidence for v0.3](#evidence-for-v03)). Rows still marked VERIFY or MISSING are unchanged from v0.1 and rest on READMEs only.
+**Status:** v0.2 added source-level and test evidence for the rows marked **PASS** or **PARTIAL** (see [Evidence for v0.2](#evidence-for-v02)); v0.3 added contract-bound memory transactions (see [Evidence for v0.3](#evidence-for-v03)); v0.4 hardens them after external review (see [Evidence for v0.4](#evidence-for-v04)). Rows still marked VERIFY or MISSING are unchanged from v0.1 and rest on READMEs only.
 
 Legend: **PASS** = implemented and covered by tests that ran, with the evidence linked; **PARTIAL** = part of the requirement passes, the rest is named; **MISSING (documented)** = explicitly described as absent/incomplete in existing project documentation; **VERIFY** = insufficient source/test evidence reviewed; **PRESENT (documented)** = described in README, not independently tested here.
 
@@ -20,7 +20,7 @@ Legend: **PASS** = implemented and covered by tests that ran, with the evidence 
 | P1 | Repository allowlist and permission model | VERIFY | "Full access" must not mean unrestricted writes or broad credential exposure | Per-repo allowlist, least privilege, read/write scopes, explicit approval logs |
 | P1 | Cross-repository contract tests | VERIFY | Local unit tests cannot prove the distributed app works | CI matrix with compatible versions and contract fixtures |
 | P1 | Duplicate router/direct-provider inventory | PASS for this repository (see evidence); other repositories VERIFY | Existing console supports direct-provider mode when toggled | Inventory all provider call sites; default deny direct calls or make exception explicit and audited |
-| P1 | Memory transaction lifecycle | PASS in Console for one member (propose → preview → approve → commit → verify → audit, edit/export/delete, restart); multi-member isolation and MirrorME not wired | Memory must be user-controlled and auditable | propose/preview/approve/commit/audit tests, edit/export/delete, member isolation |
+| P1 | Memory transaction lifecycle | PASS in Console for one member (propose → preview → approve → commit → verify → audit, edit/export/delete, restart; v0.4: mandatory audit, retention, approval-without-commit recovery, fsync); multi-member isolation and MirrorME not wired | Memory must be user-controlled and auditable | propose/preview/approve/commit/audit tests, edit/export/delete, member isolation |
 | P1 | Persistent biometric assertion revocation and key rotation | MISSING (engineering README says revocation is in-memory) | Process restart and device compromise otherwise weaken replay/revocation controls | Durable nonce/revocation store, key lifecycle, replay tests and threat-model review |
 | P1 | Real vs simulated telemetry labelling | VERIFY | Mock telemetry can be mistaken for production health | UI and API label source, timestamp, simulation flag and provenance |
 | P1 | Multi-model independence checks | PRESENT (some UI warnings documented); VERIFY | Different model names may share a base model and correlated errors | Family/provider metadata, correlated-answer tests, explicit "not independent" warnings |
@@ -30,6 +30,24 @@ Legend: **PASS** = implemented and covered by tests that ran, with the evidence 
 | P2 | Deployment/rollback evidence | VERIFY | Code merged is not equivalent to safe production release | Reproducible build, staged deployment, health checks, rollback rehearsal and operator approval |
 | P2 | ARA/Dane Model adapter contract | VERIFY | Component names alone do not establish a callable integration | Confirm repo identity, interface, versioning, test fixture and failure behavior |
 | P2 | TLT/QVIREAX/MKone research adapters | VERIFY | Research work must remain distinct from verified platform behavior | Typed research records, provenance, reproducible run artifacts and hypothesis labels |
+
+## Evidence for v0.4
+
+Revisions: `Civilisation-one/viraex` branch `feature/nexus-memory-hardening-v0.4` on top of `main@2f946ec` (v0.3 merged). Responds to an external review of v0.3 (findings A–D) plus one defect found while checking them (E).
+
+| Finding | Was | Now | Tests |
+|---|---|---|---|
+| A — audit optional at the store | `Store.memory_action` without an audit callback committed with no record (the old `test_reasoner.py` memory tests did exactly that) | Every approve, reject, add, edit, delete, clear and recovery needs a callback that returns the recorded event with its id; missing → `audit_required`, unconfirmed → `audit_not_confirmed`, nothing changes. No unaudited mode exists, tests included | `test_memory_changes_without_an_audit_log_are_refused` |
+| B — pruning orphaned live memory | `_trim_tx` could drop the commit behind an active memory item, which then read as unverified | Transactions behind stored memory and pending proposals are never pruned; pruned history keeps a compact commitment (id, state, content hash, approval id) in `memory_tx_archive` so old approvals still resolve | `test_retention_never_prunes_what_verifies_current_memory`, `test_retention_at_the_real_limit` (520 transactions past an early memory) |
+| C — approval without commit | Documented, no procedure | Detected from the audit log (`memory.approval` with no committed transaction); `/nexus/status` reports it and `memory_transactions` fails until resolved. `resolve_recovery` confirms the change was not applied, records `memory.recovery` (`not_applied`, `reapproval_required`), and never replays: applying it needs a new approval. The server supplies the audit events; client-sent events are ignored | `test_crash_between_audit_and_save_is_detected_not_replayed` (process dies between audit and save, then restart), `test_failed_save_leaves_an_approval_to_resolve`, `test_resolving_needs_audit_and_a_real_approval`, `test_recovery_ignores_audit_events_sent_by_the_client` |
+| D — crash durability | temp file + `os.replace`, no fsync | File fsynced before the rename, directory fsynced after it (POSIX; Windows has no directory fsync) | `test_writes_are_synced_before_and_after_the_rename`, `test_interrupted_write_keeps_the_previous_file` |
+| E — unreadable `reasoner.json` | Silently started empty; the next save overwrote the user's memory | File moved aside as `reasoner.json.corrupt-<time>`, memory changes refused (`store_load_failed`), status FAIL. Restore the file and restart | `test_unreadable_store_is_kept_and_memory_changes_are_refused` |
+
+**Durability, stated precisely.** Memory state survives a process crash or restart at any point (tested). After a successful save the file and the rename have been fsynced, so on filesystems that honour fsync they survive power loss too. That last part is reasoned from the code, not tested: no power-cut or filesystem-fault injection was run.
+
+**Test run (2026-10-28):** viraex 116 tests, OK with `CIV_IL_DIR` set (1 skipped: root permission test); was 106.
+
+**Still open from the review:** contract revision pinning in CI, MirrorME memory, cross-service auth, orchestration-side audit, a real-provider run, deployment evidence. Recovery has an API but no screen in the app yet.
 
 ## Evidence for v0.3
 
@@ -55,7 +73,7 @@ Revisions: `Civilisation-one/viraex` branch `feature/nexus-memory-transactions-v
 
 **Policy note for review.** Under `vireax-console-memory/1`, a member's own direct change (add, edit, delete, clear, or editing a proposal before saving it) is proposed and approved by that member. The contract's self-approval check is applied to the Console service that performs the commit, and model proposers are checked separately. This is recorded honestly as self-approval by the member, not independent review. If direct edits should need a second approver, that is a policy change, not a code gap.
 
-**Known limits.** One member per Console (no multi-member isolation yet). The approval and commit are two audit events; a crash between them leaves an approval with no commit, which is visible in the audit and changes nothing. Recovery (`recovery_required → recovery_verified → re-approval`) is recorded but has no UI yet. MirrorME memory is not connected.
+**Known limits.** One member per Console (no multi-member isolation yet). The approval and commit are two audit events; a crash between them leaves an approval with no commit, which is visible in the audit and changes nothing. Recovery (`recovery_required → recovery_verified → re-approval`) is recorded but has no UI yet. (v0.4: approval-without-commit recovery added; see above.) MirrorME memory is not connected.
 
 ## Evidence for v0.2
 

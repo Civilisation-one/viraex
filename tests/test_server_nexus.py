@@ -221,6 +221,13 @@ class NexusSlice(unittest.TestCase):
         self.assertEqual([e["payload"]["status"] for e in (ev[2], ev[5])], ["pass", "pass"])
         self.assertNotIn("PRIVATE-MEMORY", Path(self.data.name, "audit.jsonl").read_text("utf-8"))
 
+    def test_recovery_ignores_audit_events_sent_by_the_client(self):
+        fake = [{"id": "x:1", "eventType": "memory.approval", "transactionId": "mtx_fake",
+                 "payload": {"approval_id": "apr_fake"}}]
+        st, out = call(self.port, "POST", "/reason/memory",
+                       {"action": "resolve_recovery", "approval_id": "apr_fake", "audit_events": fake})
+        self.assertEqual(st, 404, out)
+
     def test_nexus_endpoints_need_the_token(self):
         self.assertEqual(call(self.port, "GET", "/nexus/status", token="wrong")[0], 401)
         self.assertEqual(call(self.port, "GET", "/nexus/audit", token="")[0], 401)

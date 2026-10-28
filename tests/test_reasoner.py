@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import nexus  # noqa: E402
 import reasoner  # noqa: E402
 
 
@@ -18,41 +19,58 @@ class MemoryTest(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.path = Path(self.dir.name) / "reasoner.json"
         self.store = reasoner.Store(self.path)
+        log = nexus.AuditLog(Path(self.dir.name) / "audit.jsonl")
+        self.audit = lambda t, p, tid=None: log.append(t, p, transaction_id=tid)
 
     def tearDown(self):
         self.dir.cleanup()
 
+    def act(self, a):
+        return self.store.memory_action(a, audit=self.audit)
+
+    def test_memory_changes_without_an_audit_log_are_refused(self):
+        [p] = self.store.propose([{"text": "x"}], "t")
+        for a in ({"action": "add", "text": "y"}, {"action": "approve", "id": p["id"]}, {"action": "reject", "id": p["id"]}):
+            with self.assertRaises(nexus.AuditError) as e:
+                self.store.memory_action(a)
+            self.assertEqual(e.exception.code, "audit_required")
+        with self.assertRaises(nexus.AuditError) as e:   # a callback that doesn't confirm a durable record
+            self.store.memory_action({"action": "add", "text": "y"}, audit=lambda *a: None)
+        self.assertEqual(e.exception.code, "audit_not_confirmed")
+        self.assertEqual(self.store.approved_memory(), [])
+        self.assertEqual(len(self.store.memory_view()["pending"]), 1)
+
     def test_proposal_flow(self):
         [p] = self.store.propose([{"text": "likes short answers", "why": "said so"}], "t")
         self.assertEqual([m['text'] for m in self.store.approved_memory()], [])
-        self.store.memory_action({"action": "approve", "id": p["id"], "text": "prefers short answers"})
+        self.act({"action": "approve", "id": p["id"], "text": "prefers short answers"})
         self.assertEqual([m['text'] for m in self.store.approved_memory()], ["prefers short answers"])
         self.assertEqual(self.store.memory_view()["pending"], [])
         with self.assertRaises(KeyError):
-            self.store.memory_action({"action": "approve", "id": p["id"]})
+            self.act({"action": "approve", "id": p["id"]})
 
     def test_repeat_proposal_returns_the_pending_card(self):
         [a] = self.store.propose([{"text": "same"}], "t")
         [b] = self.store.propose([{"text": "same"}], "t")
         self.assertEqual(a["id"], b["id"])
         self.assertEqual(len(self.store.memory_view()["pending"]), 1)
-        self.store.memory_action({"action": "approve", "id": a["id"]})
+        self.act({"action": "approve", "id": a["id"]})
         self.assertEqual(self.store.propose([{"text": "same"}], "t"), [])
 
     def test_persisted_privately(self):
-        self.store.memory_action({"action": "add", "text": "x"})
+        self.act({"action": "add", "text": "x"})
         self.assertEqual(oct(self.path.stat().st_mode & 0o777), "0o600")
         self.assertEqual([m['text'] for m in reasoner.Store(self.path).approved_memory()], ["x"])
 
     def test_edit_delete_clear(self):
-        v = self.store.memory_action({"action": "add", "text": "a"})
+        v = self.act({"action": "add", "text": "a"})
         mid = v["approved"][0]["id"]
-        self.store.memory_action({"action": "edit", "id": mid, "text": "b"})
+        self.act({"action": "edit", "id": mid, "text": "b"})
         self.assertEqual([m['text'] for m in self.store.approved_memory()], ["b"])
-        self.store.memory_action({"action": "delete", "id": mid})
+        self.act({"action": "delete", "id": mid})
         self.assertEqual([m['text'] for m in self.store.approved_memory()], [])
         self.store.propose([{"text": "c"}], "t")
-        self.store.memory_action({"action": "clear"})
+        self.act({"action": "clear"})
         self.assertEqual(self.store.memory_view(), {"approved": [], "pending": []})
 
 
