@@ -9,11 +9,13 @@ import reasoner  # noqa: E402
 class ChatMemoryTest(unittest.TestCase):
     MEM = [{"ref": "m_1", "text": "Marek founded Civilisation.One"}, {"ref": "m_2", "text": "Prefers short answers"}]
 
-    def test_no_memory_leaves_request_unchanged(self):
+    def test_no_memory_says_memory_is_empty(self):
         req = {"model": "vireax", "messages": [{"role": "user", "content": "hi"}]}
         out, n = reasoner.with_memory(req, [])
-        self.assertIs(out, req)
         self.assertEqual(n, 0)
+        self.assertEqual(out["messages"][0], {"role": "system", "content": reasoner.EMPTY_MEMORY_NOTE})
+        self.assertIn("/remember", out["messages"][0]["content"])
+        self.assertEqual(len(req["messages"]), 1)   # original untouched
 
     def test_adds_system_message(self):
         req = {"model": "vireax", "messages": [{"role": "user", "content": "hi"}]}

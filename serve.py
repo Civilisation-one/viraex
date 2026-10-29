@@ -931,8 +931,7 @@ class Handler(BaseHTTPRequestHandler):
             n = 0
             if REASON_STORE.settings().get("memory_in_chat", True) and isinstance(req.get("messages"), list):
                 req, n = reasoner.with_memory(req, REASON_STORE.approved_memory())
-                if n:
-                    body = json.dumps(req, ensure_ascii=False).encode()
+                body = json.dumps(req, ensure_ascii=False).encode()
             if upstream_is_ollama():
                 st = REASON_STORE.settings()
                 roots = tool_roots() if st.get("tools_enabled", True) else []

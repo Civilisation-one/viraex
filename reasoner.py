@@ -418,12 +418,19 @@ def memory_block(memory):
             "Never claim you saved or changed a memory yourself.\n" + "\n".join(lines))
 
 
+# Sent when memory is on but empty, so the model doesn't deny having memory at all.
+EMPTY_MEMORY_NOTE = (
+    "Persistent memory is on in VIREÁX Console but holds no items yet. If asked whether you have memory: "
+    "yes, approved items are kept across sessions and sent with every chat, but none are saved so far. "
+    "The user adds one by typing /remember followed by the text, or under Settings → Reasoner. "
+    "Never claim you saved or changed a memory yourself.")
+
+
 def with_memory(req, memory):
-    """Copy of an OpenAI-style chat request with approved memory added to its system message."""
-    block = memory_block(memory)
+    """Copy of an OpenAI-style chat request with approved memory (or a note that it's empty) added to its
+    system message. Returns (request, number of memory items)."""
+    block = memory_block(memory) or EMPTY_MEMORY_NOTE
     msgs = [dict(m) for m in as_list(req.get("messages")) if isinstance(m, dict)]
-    if not block:
-        return req, 0
     out = dict(req)
     if msgs and msgs[0].get("role") == "system" and isinstance(msgs[0].get("content"), str):
         msgs[0]["content"] = msgs[0]["content"].rstrip() + "\n\n" + block
