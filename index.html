@@ -1874,7 +1874,7 @@ button { cursor: pointer; }
       <span data-text>${esc(p.text)}</span>${p.why ? `<small class="hint">${esc(p.why)}</small>` : ""}
       <div class="actions"><button class="chip" type="button" data-mact="approve">Save</button><button class="chip" type="button" data-mact="edit">Edit</button><button class="chip" type="button" data-mact="reject">Dismiss</button></div></li>`).join("");
     $("mList").innerHTML = m.approved.length ? m.approved.map((a) => `<li data-id="${esc(a.id)}">
-      <span data-text>${esc(a.text)}</span><small class="hint">Approved ${when(a.approved_at || a.at)}${a.edited_at ? " · edited " + when(a.edited_at) : ""}</small>
+      <span data-text>${esc(a.text)}</span><small class="hint">${a.verified === false ? `<b style="color:var(--warn,#c80)">Not verified · not sent to VIREÁX.</b> Edit and save it to approve it again. · ` : ""}Approved ${when(a.approved_at || a.at)}${a.edited_at ? " · edited " + when(a.edited_at) : ""}</small>
       <div class="actions"><button class="chip" type="button" data-mact="edit">Edit</button><button class="chip" type="button" data-mact="delete">Delete</button></div></li>`).join("")
       : `<li class="hint">No approved memory yet.</li>`;
   }

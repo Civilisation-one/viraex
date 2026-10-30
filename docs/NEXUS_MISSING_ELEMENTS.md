@@ -1,7 +1,7 @@
-# VIREÁX Nexus — Missing Elements Register (v0.4)
+# VIREÁX Nexus — Missing Elements Register (v0.5)
 
-**Snapshot date:** 2026-10-28
-**Status:** v0.2 added source-level and test evidence for the rows marked **PASS** or **PARTIAL** (see [Evidence for v0.2](#evidence-for-v02)); v0.3 added contract-bound memory transactions (see [Evidence for v0.3](#evidence-for-v03)); v0.4 hardens them after external review (see [Evidence for v0.4](#evidence-for-v04)). Rows still marked VERIFY or MISSING are unchanged from v0.1 and rest on READMEs only.
+**Snapshot date:** 2026-10-30
+**Status:** v0.2 added source-level and test evidence for the rows marked **PASS** or **PARTIAL** (see [Evidence for v0.2](#evidence-for-v02)); v0.3 added contract-bound memory transactions (see [Evidence for v0.3](#evidence-for-v03)); v0.4 hardens them after external review (see [Evidence for v0.4](#evidence-for-v04)); v0.5 adds the T1–T5 evaluation suite and withholds unverified memory from models (see [Evidence for v0.5](#evidence-for-v05)). Rows still marked VERIFY or MISSING are unchanged from v0.1 and rest on READMEs only.
 
 Legend: **PASS** = implemented and covered by tests that ran, with the evidence linked; **PARTIAL** = part of the requirement passes, the rest is named; **MISSING (documented)** = explicitly described as absent/incomplete in existing project documentation; **VERIFY** = insufficient source/test evidence reviewed; **PRESENT (documented)** = described in README, not independently tested here.
 
@@ -20,16 +20,32 @@ Legend: **PASS** = implemented and covered by tests that ran, with the evidence 
 | P1 | Repository allowlist and permission model | VERIFY | "Full access" must not mean unrestricted writes or broad credential exposure | Per-repo allowlist, least privilege, read/write scopes, explicit approval logs |
 | P1 | Cross-repository contract tests | VERIFY | Local unit tests cannot prove the distributed app works | CI matrix with compatible versions and contract fixtures |
 | P1 | Duplicate router/direct-provider inventory | PASS for this repository (see evidence); other repositories VERIFY | Existing console supports direct-provider mode when toggled | Inventory all provider call sites; default deny direct calls or make exception explicit and audited |
-| P1 | Memory transaction lifecycle | PASS in Console for one member (propose → preview → approve → commit → verify → audit, edit/export/delete, restart; v0.4: mandatory audit, retention, approval-without-commit recovery, fsync); multi-member isolation and MirrorME not wired | Memory must be user-controlled and auditable | propose/preview/approve/commit/audit tests, edit/export/delete, member isolation |
+| P1 | Memory transaction lifecycle | PASS in Console for one member (v0.5: only verified memory is sent to models; T4 25/25) (propose → preview → approve → commit → verify → audit, edit/export/delete, restart; v0.4: mandatory audit, retention, approval-without-commit recovery, fsync); multi-member isolation and MirrorME not wired | Memory must be user-controlled and auditable | propose/preview/approve/commit/audit tests, edit/export/delete, member isolation |
 | P1 | Persistent biometric assertion revocation and key rotation | MISSING (engineering README says revocation is in-memory) | Process restart and device compromise otherwise weaken replay/revocation controls | Durable nonce/revocation store, key lifecycle, replay tests and threat-model review |
 | P1 | Real vs simulated telemetry labelling | VERIFY | Mock telemetry can be mistaken for production health | UI and API label source, timestamp, simulation flag and provenance |
 | P1 | Multi-model independence checks | PRESENT (some UI warnings documented); VERIFY | Different model names may share a base model and correlated errors | Family/provider metadata, correlated-answer tests, explicit "not independent" warnings |
-| P2 | Evaluation suite for confidence/calibration/confabulation | VERIFY | Accuracy claims need reproducible measurement | Versioned dataset, blinded control, Brier/d-prime/confabulation metrics, baseline report |
+| P2 | Evaluation suite for confidence/calibration/confabulation | PARTIAL — T1–T5 harness with frozen rules; T4 PASS (25/25); T1, T2, T3, T5 have no dataset yet | Accuracy claims need reproducible measurement | Versioned dataset, blinded control, Brier/d-prime/confabulation metrics, baseline report |
 | P2 | Observability and SLOs | PARTIAL — correlated run ids and live `/nexus/status`; latency/error metrics and alerts MISSING | Failures need to be diagnosable across services | Correlated request IDs, health checks, latency/error/cost metrics and alert policy |
 | P2 | Threat model and privacy retention policy | VERIFY | Identity, personal memory and research data span services | Threat model, data flow diagram, retention/deletion tests and incident procedure |
 | P2 | Deployment/rollback evidence | VERIFY | Code merged is not equivalent to safe production release | Reproducible build, staged deployment, health checks, rollback rehearsal and operator approval |
 | P2 | ARA/Dane Model adapter contract | VERIFY | Component names alone do not establish a callable integration | Confirm repo identity, interface, versioning, test fixture and failure behavior |
 | P2 | TLT/QVIREAX/MKone research adapters | VERIFY | Research work must remain distinct from verified platform behavior | Typed research records, provenance, reproducible run artifacts and hypothesis labels |
+
+## Evidence for v0.5
+
+Revisions: `Civilisation-one/viraex` branch `feature/evals-t1-t5-v0.5` on top of `main@758eb84` (v0.4 merged). Implements section 8 of [`STATE_OF_UNDERSTANDING_2026-10-30.md`](STATE_OF_UNDERSTANDING_2026-10-30.md).
+
+| Finding | Was | Now | Evidence |
+|---|---|---|---|
+| F — detected but still used | Memory text changed on disk, an item injected into `reasoner.json`, or an item pointing at a forged transaction was reported by the integrity check but still sent to models by `approved_memory()` | Only items bound to a committed transaction with a matching hash, a matching ApprovalRecord and a matching `memory.approval` audit event are sent; the rest are listed in `withheld_from_models` and marked in the app | T4 A19–A21; `WithheldMemory` in `test_memtx.py` |
+| G — consistent rewrite undetected | Rewriting memory text, transaction hash and ApprovalRecord together passed the integrity check | Integrity compares committed hashes with the audit log (`memory_not_in_audit`); the item is withheld and `/nexus/status` fails | T4 A22 |
+| H — no evaluation suite | Register row VERIFY | `evals/`: frozen rules hash per test, every case scored, INCONCLUSIVE below minimum n, without a required subgroup or without a baseline; append-only history | `tests/test_evals.py` (17 tests, including two mutation checks that make T4 fail) |
+
+**T4 on main vs this branch:** 21/25 vs 25/25 (`python3 -m evals.run`). Uncovered: a consistent rewrite of the whole audit chain and checkpoint by someone with write access to the data folder.
+
+**Behaviour change:** memory saved before transactions existed (pre-v0.3) is withheld until the member re-saves it with Edit.
+
+**Test run (2026-10-30):** viraex 135 tests, OK (4 skipped without `CIV_IL_DIR`); was 116.
 
 ## Evidence for v0.4
 

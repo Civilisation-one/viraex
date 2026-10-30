@@ -568,6 +568,7 @@ RESEARCH = research.Store(RESEARCH_FILE)
 ORCH = reasoner.Orchestrator(os.environ.get("ORCH_URL", ""), os.environ.get("ORCH_TOKEN", ""))
 ROUTER = fast.RouterClient(os.environ.get("ROUTER_URL", "http://127.0.0.1:8700"), os.environ.get("ROUTER_TOKEN", ""))
 AUDIT = nexus.AuditLog(AUDIT_FILE, AUDIT_CHECKPOINT)
+REASON_STORE.audit_source = lambda: list(AUDIT.events)   # memory is sent to models only if the audit log approved it
 RUN_ID_RE = re.compile(r"^[\w.:\-]{1,100}$")
 
 

@@ -387,7 +387,8 @@ def integration_status(audit, orchestrator, router, research_store, reason_setti
                       "approved transaction" if mi["ok"] else
                       "integrity check failed: see hash_mismatch, memory_without_commit and recovery_required")
             if legacy:
-                detail += f"; {legacy} item(s) saved before transactions existed are untracked (reported, not assumed)"
+                detail += (f"; {legacy} item(s) saved before transactions existed are untracked and withheld from "
+                           "models until you re-save them")
             comps["memory_transactions"] = component(PASS if mi["ok"] else FAIL, detail, **mi)
         except Exception as e:
             comps["memory_transactions"] = component(ERROR, f"{type(e).__name__}: {e}")

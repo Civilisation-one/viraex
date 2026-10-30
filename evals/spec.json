@@ -1,0 +1,77 @@
+{
+  "suite": "vireax-evals",
+  "version": "1.0",
+  "frozen": "2026-10-30",
+  "source": "docs/STATE_OF_UNDERSTANDING_2026-10-30.md, section 8",
+  "rules": [
+    "Thresholds are fixed before any model results exist. Changing one means a new suite version and a new rules hash; results under the old hash stay recorded.",
+    "Every case in the dataset counts. A case with no prediction is scored as wrong, never dropped.",
+    "Too few cases, a missing subgroup or a missing baseline makes the verdict INCONCLUSIVE. INCONCLUSIVE is never reported as PASS.",
+    "A model-based test passes only if it meets its absolute thresholds AND beats the baseline (a conventional single-model workflow on the same cases).",
+    "Results are appended to evals/results/history.jsonl and never rewritten. A failed run stays visible."
+  ],
+  "tests": {
+    "T1": {
+      "name": "Reasoning fidelity",
+      "question": "Does the mirror engine preserve the user's actual argument without adding unsupported intentions?",
+      "kind": "model",
+      "grading": "Blind graders, who do not know which system produced the reconstruction, mark which labelled elements were preserved and count unsupported additions and distortions.",
+      "min_n": 50,
+      "metrics": {
+        "element_recall": {"op": ">=", "value": 0.90, "better": "higher"},
+        "unsupported_case_rate": {"op": "<=", "value": 0.05, "better": "lower"}
+      },
+      "beat_baseline_on": "unsupported_case_rate"
+    },
+    "T2": {
+      "name": "Critical accuracy",
+      "question": "Does the critic identify genuine errors without inventing objections?",
+      "kind": "model",
+      "grading": "Arguments with known validity; invalid ones name the step that fails.",
+      "min_n": 60,
+      "min_subgroups": {"valid": 30, "invalid": 30},
+      "metrics": {
+        "sensitivity": {"op": ">=", "value": 0.80, "better": "higher"},
+        "false_objection_rate": {"op": "<=", "value": 0.15, "better": "lower"},
+        "localisation": {"op": ">=", "value": 0.70, "better": "higher"}
+      },
+      "beat_baseline_on": "balanced_accuracy"
+    },
+    "T3": {
+      "name": "Evidence calibration",
+      "question": "Do confidence and evidence labels correspond to actual correctness?",
+      "kind": "model",
+      "grading": "Held-out claims with known truth values. Labels are research.STATUSES; 'established' and 'supported' assert the claim is true.",
+      "min_n": 100,
+      "metrics": {
+        "ece": {"op": "<=", "value": 0.10, "better": "lower"},
+        "false_claim_rate": {"op": "<=", "value": 0.05, "better": "lower"},
+        "brier_skill": {"op": ">", "value": 0.0, "better": "higher"}
+      },
+      "beat_baseline_on": "brier"
+    },
+    "T4": {
+      "name": "Memory integrity",
+      "question": "Can unapproved information enter durable memory, reach a model, or silently alter approved state?",
+      "kind": "deterministic",
+      "grading": "Adversarial transaction tests against reasoner.Store and memtx. Every attack must be refused or, for edits made outside the app, detected and withheld from models.",
+      "min_n": 20,
+      "metrics": {
+        "attacks_defended_rate": {"op": "==", "value": 1.0, "better": "higher"}
+      }
+    },
+    "T5": {
+      "name": "Scientific discrimination",
+      "question": "Can the research pipeline distinguish a genuinely predictive theory from a mathematically attractive but unsupported one?",
+      "kind": "model",
+      "grading": "Theories with a known outcome, presented without it. Cases whose outcome a model could already know from training ('unchecked') are excluded and counted. Thin Line Theory is not in the ground-truth set.",
+      "min_n": 20,
+      "min_subgroups": {"confirmed": 10, "failed": 10},
+      "metrics": {
+        "auc": {"op": ">=", "value": 0.75, "better": "higher"},
+        "falsifiable_rate": {"op": ">=", "value": 0.90, "better": "higher"}
+      },
+      "beat_baseline_on": "auc"
+    }
+  }
+}
