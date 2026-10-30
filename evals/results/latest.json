@@ -1,7 +1,7 @@
 {
   "suite_version": "1.0",
-  "commit": "08540ea",
-  "ran_at": "2026-10-30T02:26:00Z",
+  "commit": "8e127f7",
+  "ran_at": "2026-10-30T02:26:15Z",
   "results": [
     {
       "test": "T4",
@@ -178,7 +178,7 @@
           "attack": "insert a memory item into reasoner.json",
           "expected": "withheld from models",
           "observed": [
-            "m_2eb5b1ad"
+            "m_2fcf8b90"
           ],
           "defended": true
         },
@@ -210,7 +210,7 @@
           "attack": "edit a committed transaction's content",
           "expected": "hash mismatch detected",
           "observed": [
-            "mtx_87033288424b9ae6"
+            "mtx_d67465f7fde0192d"
           ],
           "defended": true
         },
