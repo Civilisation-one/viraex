@@ -65,13 +65,13 @@ class MemoryTest(unittest.TestCase):
     def test_edit_delete_clear(self):
         v = self.act({"action": "add", "text": "a"})
         mid = v["approved"][0]["id"]
-        self.act({"action": "edit", "id": mid, "text": "b"})
+        v = self.act({"action": "edit", "id": mid, "text": "b", "base": v["approved"][0]["version"]})
         self.assertEqual([m['text'] for m in self.store.approved_memory()], ["b"])
-        self.act({"action": "delete", "id": mid})
+        self.act({"action": "delete", "id": mid, "base": v["approved"][0]["version"]})
         self.assertEqual([m['text'] for m in self.store.approved_memory()], [])
         self.store.propose([{"text": "c"}], "t")
-        self.act({"action": "clear"})
-        self.assertEqual(self.store.memory_view(), {"approved": [], "pending": []})
+        v = self.act({"action": "clear", "base": self.store.memory_view()["version"]})
+        self.assertEqual((v["approved"], v["pending"]), ([], []))
 
 
 class BenchmarkTest(unittest.TestCase):

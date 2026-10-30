@@ -1868,19 +1868,25 @@ button { cursor: pointer; }
     flash("Chat model: vireax-reason");
   };
   const when = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  let memVersion = "";   // the memory version this view shows; changes name it so stale ones are refused
   function renderMemory(m) {
     $("mPending").innerHTML = m.pending.map((p) => `<li class="pending" data-id="${esc(p.id)}">
       <span class="meta" style="font:11px var(--mono);color:var(--accent);text-transform:uppercase;letter-spacing:.06em">Proposed · not saved</span>
       <span data-text>${esc(p.text)}</span>${p.why ? `<small class="hint">${esc(p.why)}</small>` : ""}
       <div class="actions"><button class="chip" type="button" data-mact="approve">Save</button><button class="chip" type="button" data-mact="edit">Edit</button><button class="chip" type="button" data-mact="reject">Dismiss</button></div></li>`).join("");
-    $("mList").innerHTML = m.approved.length ? m.approved.map((a) => `<li data-id="${esc(a.id)}">
+    memVersion = m.version || "";
+    $("mList").innerHTML = m.approved.length ? m.approved.map((a) => `<li data-id="${esc(a.id)}" data-base="${esc(a.version || "")}">
       <span data-text>${esc(a.text)}</span><small class="hint">${a.verified === false ? `<b style="color:var(--warn,#c80)">Not verified · not sent to VIREÁX.</b> Edit and save it to approve it again. · ` : ""}Approved ${when(a.approved_at || a.at)}${a.edited_at ? " · edited " + when(a.edited_at) : ""}</small>
       <div class="actions"><button class="chip" type="button" data-mact="edit">Edit</button><button class="chip" type="button" data-mact="delete">Delete</button></div></li>`).join("")
       : `<li class="hint">No approved memory yet.</li>`;
   }
   async function memAct(body) {
     try { renderMemory(await api("/reason/memory", { method: "POST", body })); $("mOut").textContent = ""; return true; }
-    catch (err) { $("mOut").textContent = err.message; return false; }
+    catch (err) {
+      $("mOut").textContent = err.message;
+      if (/stale_version/.test(err.message)) { try { renderMemory(await api("/reason/memory")); $("mOut").textContent = "Memory changed elsewhere, so nothing was saved. This is the current version; try again."; } catch (_) {} }
+      return false;
+    }
   }
   ["mPending", "mList"].forEach((id) => $(id).addEventListener("click", async (e) => {
     const b = e.target.closest("[data-mact]"); if (!b) return;
@@ -1894,13 +1900,13 @@ button { cursor: pointer; }
     }
     if (act === "noop") return;
     const ta = li.querySelector("[data-edit]");
-    if (act === "save-edit") { if (await memAct({ action: "edit", id: mid, text: ta.value })) flash("Memory updated"); return; }
-    if (await memAct({ action: act, id: mid, text: ta ? ta.value : undefined })) flash(act === "approve" ? "Saved to memory" : act === "delete" ? "Memory deleted" : "Dismissed");
+    if (act === "save-edit") { if (await memAct({ action: "edit", id: mid, text: ta.value, base: li.dataset.base })) flash("Memory updated"); return; }
+    if (await memAct({ action: act, id: mid, text: ta ? ta.value : undefined, base: li.dataset.base })) flash(act === "approve" ? "Saved to memory" : act === "delete" ? "Memory deleted" : "Dismissed");
   }));
   $("mAdd").onclick = async () => { const t = $("mNew").value.trim(); if (!t) return; if (await memAct({ action: "add", text: t })) { $("mNew").value = ""; flash("Saved to memory"); } };
   $("mClear").onclick = () => { $("mConfirm").hidden = false; };
   $("mClearNo").onclick = () => { $("mConfirm").hidden = true; };
-  $("mClearYes").onclick = async () => { $("mConfirm").hidden = true; if (await memAct({ action: "clear" })) flash("All memory deleted"); };
+  $("mClearYes").onclick = async () => { $("mConfirm").hidden = true; if (await memAct({ action: "clear", base: memVersion })) flash("All memory deleted"); };
   $("mExport").onclick = async () => {
     try {
       const r = await fetch("/reason/export", { headers: { "X-Console-Token": cfg.token || "" }, cache: "no-store" });

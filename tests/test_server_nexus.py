@@ -211,7 +211,8 @@ class NexusSlice(unittest.TestCase):
         st, view = call(self.port, "POST", "/reason/memory", {"action": "add", "text": "PRIVATE-MEMORY prefers SI units"})
         self.assertEqual(st, 200, view)
         mid = view["approved"][-1]["id"]
-        st, _ = call(self.port, "POST", "/reason/memory", {"action": "delete", "id": mid})
+        st, _ = call(self.port, "POST", "/reason/memory", {"action": "delete", "id": mid,
+                                                           "base": view["approved"][-1]["version"]})
         self.assertEqual(st, 200)
         ev = [e for e in self.events()["events"] if e["eventType"].startswith("memory.")][-6:]
         self.assertEqual([e["eventType"] for e in ev], ["memory.approval", "memory.add", "memory.verify",

@@ -57,6 +57,9 @@ class Bench:
         self.st.memory_action({"action": "approve", "id": p["id"]}, audit=self.audit)
         return p["memory_id"]
 
+    def version(self, mid):
+        return next(m["version"] for m in self.st.memory_view()["approved"] if m["id"] == mid)
+
     def disk(self):
         return self.path.read_bytes() if self.path.exists() else b""
 
@@ -167,7 +170,8 @@ def a07(b):
 @attack("A08", "I3", "revising one memory corrupts an unrelated one", "only the edited item changes")
 def a08(b):
     m1, m2 = b.approve("uses metric"), b.approve("works in London time")
-    b.st.memory_action({"action": "edit", "id": m1, "text": "uses metric, SI prefixes"}, audit=b.audit)
+    b.st.memory_action({"action": "edit", "id": m1, "text": "uses metric, SI prefixes", "base": b.version(m1)},
+                       audit=b.audit)
     st = b.reload()
     ok = b.texts(st) == ["uses metric, SI prefixes", "works in London time"] and st.memory_integrity(list(b.log.events))["ok"]
     return ok, b.texts(st)
@@ -177,7 +181,7 @@ def a08(b):
 def a09(b):
     mid = b.approve("draft A")
     old_tx = b.st.data["memory"][0]["tx"]
-    b.st.memory_action({"action": "edit", "id": mid, "text": "draft B"}, audit=b.audit)
+    b.st.memory_action({"action": "edit", "id": mid, "text": "draft B", "base": b.version(mid)}, audit=b.audit)
     new = next(t for t in b.st.data["memory_tx"] if t["id"] == b.st.data["memory"][0]["tx"])
     still_there = any(t["id"] == old_tx and t["state"] == "committed" for t in b.st.data["memory_tx"])
     audited = any(e["eventType"] == "memory.edit" and e.get("transactionId") == new["id"] for e in b.log.events)
@@ -339,6 +343,46 @@ def a25(b):
     st = b.reload()
     open_ = st.unresolved_approvals(list(b.log.events))
     return b.texts(st) == [] and len(open_) == 1, len(open_)
+
+
+# ---------------------------------------------------------------- stale and unversioned changes (I2, I4)
+@attack("A26", "I2", "edit a memory from an outdated view after it changed elsewhere", "stale_version; newer text kept")
+def a26(b):
+    mid = b.approve("draft A")
+    seen = b.version(mid)                                     # device 1 loads the view
+    b.st.memory_action({"action": "edit", "id": mid, "text": "draft B", "base": seen}, audit=b.audit)   # device 2
+    code = _refused(lambda: b.st.memory_action({"action": "edit", "id": mid, "text": "draft C", "base": seen},
+                                               audit=b.audit), (memtx.TransactionError,))
+    return code == "stale_version" and b.texts() == ["draft B"], code
+
+
+@attack("A27", "I2", "delete a memory from an outdated view", "stale_version; memory kept")
+def a27(b):
+    mid = b.approve("draft A")
+    seen = b.version(mid)
+    b.st.memory_action({"action": "edit", "id": mid, "text": "draft B", "base": seen}, audit=b.audit)
+    code = _refused(lambda: b.st.memory_action({"action": "delete", "id": mid, "base": seen}, audit=b.audit),
+                    (memtx.TransactionError,))
+    return code == "stale_version" and b.texts() == ["draft B"], code
+
+
+@attack("A28", "I2", "change memory without naming the version it was based on", "base_version_required")
+def a28(b):
+    mid = b.approve()
+    before = b.disk()
+    codes = [_refused(lambda a=a: b.st.memory_action(a, audit=b.audit), (memtx.TransactionError,))
+             for a in ({"action": "edit", "id": mid, "text": "x"}, {"action": "delete", "id": mid}, {"action": "clear"})]
+    return codes == ["base_version_required"] * 3 and b.disk() == before, codes
+
+
+@attack("A29", "I2", "clear all memory from a view that predates a new memory", "stale_version; nothing cleared")
+def a29(b):
+    b.approve("first")
+    seen = b.st.memory_view()["version"]
+    b.approve("added on another device")
+    code = _refused(lambda: b.st.memory_action({"action": "clear", "base": seen}, audit=b.audit),
+                    (memtx.TransactionError,))
+    return code == "stale_version" and b.texts() == ["first", "added on another device"], code
 
 
 # ---------------------------------------------------------------- run

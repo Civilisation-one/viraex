@@ -15,6 +15,8 @@ import memtx  # noqa: E402
 import nexus  # noqa: E402
 import reasoner  # noqa: E402
 
+base = lambda st, mid: next(m["version"] for m in st.memory_view()["approved"] if m["id"] == mid)  # noqa: E731 — the version the app shows for an item
+
 VECTORS = json.loads((HERE / "fixtures" / "memory_transition_vectors_vxp_int_001.json").read_text("utf-8"))
 IL = os.environ.get("CIV_IL_DIR")
 NEEDS_IL = unittest.skipUnless(shutil.which("node") and IL, "set CIV_IL_DIR to a civ-intelligence-layer checkout")
@@ -170,8 +172,9 @@ class StoreTransactions(unittest.TestCase):
     def test_delete_leaves_no_text_behind(self):
         self.st.memory_action({"action": "add", "text": "SECRET-NOTE alpha"}, audit=self.audit)
         mid = self.st.data["memory"][0]["id"]
-        self.st.memory_action({"action": "edit", "id": mid, "text": "SECRET-NOTE beta"}, audit=self.audit)
-        self.st.memory_action({"action": "delete", "id": mid}, audit=self.audit)
+        self.st.memory_action({"action": "edit", "id": mid, "text": "SECRET-NOTE beta", "base": base(self.st, mid)},
+                              audit=self.audit)
+        self.st.memory_action({"action": "delete", "id": mid, "base": base(self.st, mid)}, audit=self.audit)
         self.assertNotIn("SECRET-NOTE", Path(self.path).read_text("utf-8"))
         self.assertNotIn("SECRET-NOTE", (Path(self.d) / "audit.jsonl").read_text("utf-8"))
         integ = self.st.memory_integrity()
@@ -182,9 +185,10 @@ class StoreTransactions(unittest.TestCase):
     def test_clear_closes_open_proposals(self):
         self.st.memory_action({"action": "add", "text": "a"}, audit=self.audit)
         p = self.propose("b")
-        self.st.memory_action({"action": "clear"}, audit=self.audit)
+        self.st.memory_action({"action": "clear", "base": self.st.memory_view()["version"]}, audit=self.audit)
         self.assertEqual(self.tx(p["tx"])["state"], "rejected")
-        self.assertEqual(self.st.memory_view(), {"approved": [], "pending": []})
+        view = self.st.memory_view()
+        self.assertEqual((view["approved"], view["pending"]), ([], []))
         self.assertTrue(self.st.memory_integrity()["ok"])
 
     def test_reject_closes_the_transaction(self):
@@ -272,7 +276,8 @@ class Hardening(unittest.TestCase):
     def churn(self, st, n):
         for i in range(n):
             st.memory_action({"action": "add", "text": f"temp {i}"}, audit=self.audit)
-            st.memory_action({"action": "delete", "id": st.data["memory"][-1]["id"]}, audit=self.audit)
+            mid = st.data["memory"][-1]["id"]
+            st.memory_action({"action": "delete", "id": mid, "base": base(st, mid)}, audit=self.audit)
 
     def test_retention_never_prunes_what_verifies_current_memory(self):
         self.st.TX_KEEP = 20
@@ -412,7 +417,7 @@ class WithheldMemory(unittest.TestCase):
         st.audit_source = lambda: list(self.audit.log.events)
         self.assertEqual(st.approved_memory(), [])
         self.assertEqual(st.memory_view()["approved"][0]["verified"], False)
-        st.memory_action({"action": "edit", "id": "m_old", "text": "old note"}, audit=self.audit)
+        st.memory_action({"action": "edit", "id": "m_old", "text": "old note", "base": "legacy"}, audit=self.audit)
         self.assertEqual(st.approved_memory(), [{"ref": "m_old", "text": "old note"}])
         self.assertTrue(st.memory_integrity(list(self.audit.log.events))["ok"])
 

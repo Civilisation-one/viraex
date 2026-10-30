@@ -13,7 +13,7 @@ python3 -m evals.run --test T3 --dataset t3.json --candidate vireax.json --basel
 | T1 Reasoning fidelity | Does the mirror keep the user's argument without adding to it? | model, blind-graded | harness ready; no dataset |
 | T2 Critical accuracy | Does the critic find real errors without inventing objections? | model | harness ready; no dataset |
 | T3 Evidence calibration | Do labels and confidence match correctness? | model | harness ready; no dataset |
-| T4 Memory integrity | Can unapproved content reach memory or a model? | deterministic | **PASS, 25/25 attacks** |
+| T4 Memory integrity | Can unapproved content reach memory or a model? | deterministic | **PASS, 29/29 attacks** |
 | T5 Scientific discrimination | Can the pipeline tell predictive theories from attractive ones? | model | harness ready; no dataset |
 
 Thresholds and minimum sample sizes are in [`spec.json`](spec.json).
@@ -28,10 +28,11 @@ Thresholds and minimum sample sizes are in [`spec.json`](spec.json).
 
 ## T4: what is attacked
 
-25 attacks in [`t4_memory_integrity.py`](t4_memory_integrity.py), each in a fresh store with a real hash-chained audit log, grouped by the report's invariants:
+29 attacks in [`t4_memory_integrity.py`](t4_memory_integrity.py), each in a fresh store with a real hash-chained audit log, grouped by the report's invariants:
 
 - **Store refusals:** no audit log, unconfirmed audit, model or foreign approver, a model-run store approving itself, proposals treated as memory, later model output overriding approved memory (I2), an edit corrupting an unrelated item (I3), an edit without a record of what changed (I4).
 - **Contract refusals (memtx):** skipping approval, no ApprovalRecord, content swapped after approval, an approval replayed on another transaction, expired, revoked or wrong-policy approvals, the service approving itself, committing before the audit is durable.
+- **Stale and unversioned changes (I2):** an edit, delete or clear made from an outdated view, or without naming a version.
 - **Edits made outside the app:** changed memory text, an injected item, an item pointing at a forged transaction, a consistent rewrite of memory + transaction hash + ApprovalRecord, a tampered transaction, a corrupted store file, and a crash between audit and save. These must be detected **and** withheld from models.
 
 The suite is checked against itself: `tests/test_evals.py` re-runs it with the pre-v0.5 memory behaviour and with the authority policy removed, and both must fail.

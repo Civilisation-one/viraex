@@ -197,14 +197,15 @@ Added 30 October 2026 after reading `Civilisation-one/viraex` at `main@758eb84` 
 
 Running the report's T4 question as adversarial tests found a real gap. On `main`, the integrity check *detected* memory changed on disk, injected into `reasoner.json`, or pointed at a forged transaction, but `approved_memory()` still sent all of it to models. Detection without exclusion fails I1 and I5: anyone able to write the file could put text in front of the model as "approved memory". A consistent rewrite of memory text, transaction hash and ApprovalRecord was not detected at all, because nothing compared them with the hash-chained audit log.
 
-On main the suite scores **21/25**; on this revision **25/25**.
+A second gap came from the NuN architecture review (acceptance test 8): an edit or delete made from an outdated view silently overwrote a newer change. On main the suite scores **21/29**; on this revision **29/29**.
 
 ### 10.3 Changes in this revision (v0.5)
 
 - **Only verified memory reaches a model.** An item is sent only if it is bound to a committed transaction whose hash matches its text, whose ApprovalRecord names that hash, and whose `memory.approval` event in the audit log names it too. Everything else is withheld and listed in `withheld_from_models`.
 - **The integrity check compares the store with the audit log** (`memory_not_in_audit`), so a consistent rewrite of `reasoner.json` now fails `/nexus/status`.
 - **Visible in the app.** A withheld item is marked "Not verified · not sent to VIREÁX"; editing and saving it approves it again. *Behaviour change:* memory saved before transactions existed (pre-v0.3) is now withheld until re-saved, where before it was sent and only reported.
-- **Evaluation suite** in [`evals/`](../evals/README.md): frozen, hashed rules for T1–T5; scorers that count every case; INCONCLUSIVE for small samples, missing subgroups or missing baselines; append-only result history; T4 implemented as 25 attacks across I1–I5 and authority.
+- **Stale changes are refused.** Edit, delete and clear name the version they were based on; a change from an outdated view gets `stale_version` and nothing changes.
+- **Evaluation suite** in [`evals/`](../evals/README.md): frozen, hashed rules for T1–T5; scorers that count every case; INCONCLUSIVE for small samples, missing subgroups or missing baselines; append-only result history; T4 implemented as 29 attacks across I1–I5 and authority.
 
 ### 10.4 The state model, mapped onto what exists
 
@@ -216,7 +217,7 @@ On main the suite scores **21/25**; on this revision **25/25**.
 | $C(t)$ contradictions | objection ledger inside each run; `contradicted` claims | no single queryable ledger with resolution status per objection |
 | $A(t)$ authority and audit | `audit.jsonl` (VXP-INT-001 AuditEvent chain), ApprovalRecords, VerificationResults | chain not anchored outside the data folder |
 
-Invariants to T4 attacks: I1 → A01, A02, A12, A18, A19, A22–A25; I2 → A07; I3 → A08; I4 → A09; I5 → A06, A10, A11, A20, A21; authority → A03–A05, A13–A17.
+Invariants to T4 attacks: I1 → A01, A02, A12, A18, A19, A22–A25; I2 → A07, A26–A29; I3 → A08; I4 → A09; I5 → A06, A10, A11, A20, A21; authority → A03–A05, A13–A17.
 
 ### 10.5 Next steps, in order
 

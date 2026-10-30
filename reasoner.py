@@ -249,8 +249,33 @@ class Store:
     def memory_view(self):
         with self.lock:
             withheld = set(self.withheld_memory())
-            approved = [dict(m, verified=m["id"] not in withheld) for m in json.loads(json.dumps(self.data["memory"]))]
-            return {"approved": approved, "pending": json.loads(json.dumps(self.data["proposals"]))}
+            approved = [dict(m, verified=m["id"] not in withheld, version=self._item_version(m))
+                        for m in json.loads(json.dumps(self.data["memory"]))]
+            return {"approved": approved, "pending": json.loads(json.dumps(self.data["proposals"])),
+                    "version": self._view_version()}
+
+    # -- optimistic concurrency: a change names the version it was based on, and is refused if memory moved on
+    @staticmethod
+    def _item_version(m):
+        """The committed transaction behind an item; "legacy" for items saved before transactions existed."""
+        return m.get("tx") or "legacy"
+
+    def _view_version(self):
+        """One version for the whole memory view (used by clear, which acts on everything shown)."""
+        state = [[m["id"], self._item_version(m)] for m in self.data["memory"]] + [p["id"] for p in self.data["proposals"]]
+        return hashlib.sha256(json.dumps(state).encode("utf-8")).hexdigest()[:16]
+
+    @staticmethod
+    def _require_base(act, current):
+        """Closed by default: no base version, no change. A base that isn't current means the member was
+        looking at an older state (another device, another tab, a concurrent change), so it is refused."""
+        base = act.get("base")
+        if not isinstance(base, str) or not base:
+            raise memtx.TransactionError("base_version_required",
+                                         "this change must name the memory version it was based on (\"base\")")
+        if base != current:
+            raise memtx.TransactionError("stale_version",
+                                         "memory changed since this view was loaded; reload and try again")
 
     def propose(self, items, source, proposer_id=PROPOSER_MODEL, audit=None):
         """Model output can only propose. Each new proposal opens a VXP-INT-001 MemoryTransaction in
@@ -476,6 +501,7 @@ class Store:
                 m = next((x for x in mem if x["id"] == mid), None)
                 if not m:
                     raise KeyError("no such memory")
+                self._require_base(act, self._item_version(m))
                 text = str(act.get("text") or "").strip()[:500]
                 if not text:
                     raise ValueError("empty memory")
@@ -490,11 +516,13 @@ class Store:
                 m = next((x for x in mem if x["id"] == mid), None)
                 if not m:
                     raise KeyError("no such memory")
+                self._require_base(act, self._item_version(m))
                 tx = memtx.new_transaction(member, {"op": "delete", "memoryId": mid,
                                                     "priorContentSha256": _sha(m["text"])})
                 self._commit(tx, "delete", member, lambda: mem.remove(m), audit,
                              {"memory_id": mid, "content_sha256": _sha(m["text"]), "chars": len(m["text"])})
             elif kind == "clear":
+                self._require_base(act, self._view_version())
                 ids = [x["id"] for x in mem]
                 tx = memtx.new_transaction(member, {"op": "clear", "memoryIds": ids,
                                                     "priorContentSha256": [_sha(x["text"]) for x in mem]})
