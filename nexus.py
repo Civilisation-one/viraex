@@ -340,7 +340,7 @@ def component(status, detail=None, **extra):
     return dict({"status": status, "detail": detail}, **extra)
 
 
-def integration_status(audit, orchestrator, router, research_store, reason_settings):
+def integration_status(audit, orchestrator, router, research_store, reason_settings, memory_integrity=None):
     """Live state of each Nexus connection, measured now. Nothing here is inferred from configuration alone."""
     comps = {"audit": audit.status()}
     v = audit.verify()
@@ -379,6 +379,19 @@ def integration_status(audit, orchestrator, router, research_store, reason_setti
     dc = (reason_settings or {}).get("data_class", "internal")
     comps["memory_policy"] = component(PASS, "approved memory is sent only for personal or restricted runs; "
                                              f"current run data class is {dc}", data_class=dc)
+    if memory_integrity is not None:
+        try:
+            mi = memory_integrity()
+            legacy = len(mi.get("legacy_untracked") or [])
+            detail = (f"{mi['transactions']} transaction(s) re-hashed; every stored memory traces to a committed, "
+                      "approved transaction" if mi["ok"] else
+                      "integrity check failed: see hash_mismatch, memory_without_commit and recovery_required")
+            if legacy:
+                detail += (f"; {legacy} item(s) saved before transactions existed are untracked and withheld from "
+                           "models until you re-save them")
+            comps["memory_transactions"] = component(PASS if mi["ok"] else FAIL, detail, **mi)
+        except Exception as e:
+            comps["memory_transactions"] = component(ERROR, f"{type(e).__name__}: {e}")
     # Components named in the Nexus architecture with no verified interface yet. Stated, not assumed.
     for name, why in (("verification_registry", "Civilisation-one/verification is not wired to the Console yet"),
                       ("mirrorme", "the canonical MirrorME repository and its memory API are not decided"),

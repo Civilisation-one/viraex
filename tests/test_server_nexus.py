@@ -213,10 +213,20 @@ class NexusSlice(unittest.TestCase):
         mid = view["approved"][-1]["id"]
         st, _ = call(self.port, "POST", "/reason/memory", {"action": "delete", "id": mid})
         self.assertEqual(st, 200)
-        ev = [e for e in self.events()["events"] if e["eventType"].startswith("memory.")][-2:]
-        self.assertEqual([e["eventType"] for e in ev], ["memory.add", "memory.delete"])
-        self.assertEqual(ev[0]["payload"]["content_sha256"], nexus.content_hash("PRIVATE-MEMORY prefers SI units"))
+        ev = [e for e in self.events()["events"] if e["eventType"].startswith("memory.")][-6:]
+        self.assertEqual([e["eventType"] for e in ev], ["memory.approval", "memory.add", "memory.verify",
+                                                        "memory.approval", "memory.delete", "memory.verify"])
+        self.assertEqual(ev[1]["payload"]["content_sha256"], nexus.content_hash("PRIVATE-MEMORY prefers SI units"))
+        self.assertEqual(ev[1]["transactionId"], ev[1]["payload"]["transaction_id"])
+        self.assertEqual([e["payload"]["status"] for e in (ev[2], ev[5])], ["pass", "pass"])
         self.assertNotIn("PRIVATE-MEMORY", Path(self.data.name, "audit.jsonl").read_text("utf-8"))
+
+    def test_recovery_ignores_audit_events_sent_by_the_client(self):
+        fake = [{"id": "x:1", "eventType": "memory.approval", "transactionId": "mtx_fake",
+                 "payload": {"approval_id": "apr_fake"}}]
+        st, out = call(self.port, "POST", "/reason/memory",
+                       {"action": "resolve_recovery", "approval_id": "apr_fake", "audit_events": fake})
+        self.assertEqual(st, 404, out)
 
     def test_nexus_endpoints_need_the_token(self):
         self.assertEqual(call(self.port, "GET", "/nexus/status", token="wrong")[0], 401)
@@ -268,6 +278,61 @@ class BrokenAudit(unittest.TestCase):
         st, status = call(self.port, "GET", "/nexus/status")
         self.assertEqual(status["components"]["audit"]["status"], nexus.FAIL)
         self.assertEqual(status["vertical_slice"], nexus.FAIL)
+
+
+class MemoryAcrossRestart(unittest.TestCase):
+    """Stage D acceptance: a model proposal approved in the app survives a real Console restart, still traces
+    to its approval and commit records, and the restarted Console re-verifies it from disk."""
+
+    def test_approved_proposal_survives_restart(self):
+        orch = ThreadingHTTPServer(("127.0.0.1", 0), Orch)
+        threading.Thread(target=orch.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{orch.server_address[1]}"
+        data, safe = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        env = {"AUDIT_CHECKPOINT": os.path.join(safe.name, "head.json")}
+        proc, port = start_console(data.name, url, env)
+        try:
+            Orch.mode = "ok"
+            st, out = reason(port, "req-restart-1")
+            self.assertEqual(st, 200, out)
+            st, view = call(port, "GET", "/reason/memory")
+            pending = [p for p in view["pending"] if p["text"] == "PRIVATE-PROPOSAL"]
+            self.assertEqual(len(pending), 1, view)
+            st, view = call(port, "POST", "/reason/memory", {"action": "approve", "id": pending[0]["id"]})
+            self.assertEqual(st, 200, view)
+            mem = next(m for m in view["approved"] if m["text"] == "PRIVATE-PROPOSAL")
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+        proc, port = start_console(data.name, url, env)   # same data folder, new process
+        try:
+            st, view = call(port, "GET", "/reason/memory")
+            self.assertIn(mem["id"], [m["id"] for m in view["approved"]])
+            st, txv = call(port, "GET", "/reason/memory/transactions")
+            self.assertEqual(st, 200, txv)
+            tx = next(t for t in txv["transactions"] if t["id"] == mem["tx"])
+            self.assertEqual((tx["state"], tx["proposerId"]), ("committed", "model:vireax-reason"))
+            apr = next(a for a in txv["approvals"] if a["id"] == tx["approvalId"])
+            self.assertEqual((apr["approverId"], apr["resourceId"], apr["resourceContentSha256"]),
+                             ("console-owner", tx["id"], tx["contentSha256"]))
+            self.assertIn("pass", [v["status"] for v in txv["verifications"] if v["subjectId"] == tx["id"]])
+            self.assertTrue(txv["integrity"]["ok"], txv["integrity"])
+            self.assertNotIn("PRIVATE-PROPOSAL", json.dumps(txv))   # listings carry hashes, not memory text
+            st, status = call(port, "GET", "/nexus/status")
+            self.assertEqual(status["components"]["memory_transactions"]["status"], nexus.PASS)
+            self.assertTrue(status["components"]["audit"]["status"] == nexus.PASS)
+            self.assertEqual(call(port, "GET", "/reason/memory/transactions", token="wrong")[0], 401)
+            types = [e["eventType"] for e in call(port, "GET", "/nexus/audit?limit=500")[1]["events"]
+                     if e.get("transactionId") == tx["id"]]
+            self.assertEqual(types, ["memory.proposed", "memory.approval", "memory.approve", "memory.verify"])
+            self.assertNotIn("PRIVATE-PROPOSAL", Path(data.name, "audit.jsonl").read_text("utf-8"))
+        finally:
+            proc.terminate()
+            proc.wait(timeout=5)
+            orch.shutdown()
+            orch.server_close()
+            data.cleanup()
+            safe.cleanup()
 
 
 class NoOrchestration(unittest.TestCase):

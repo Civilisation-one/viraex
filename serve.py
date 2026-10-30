@@ -41,6 +41,7 @@ Endpoints
                                    orchestration service (ORCH_URL), routed by the MKONE router
   GET/POST /reason/config          reasoner models per role
   GET/POST /reason/memory          approved memory + pending proposals (approve/reject/edit/delete)
+  GET  /reason/memory/transactions VXP-INT-001 memory transactions, approvals and readback verifications
   GET  /reason/export              memory and benchmarks as JSON
   GET/POST /reason/bench           benchmarks with frozen rules, baseline and calibration
   GET  /research                   research tasks (Research Mode)
@@ -68,6 +69,7 @@ import research
 import tools
 import fast
 import nexus
+import memtx
 
 # Windows: console/log output may default to a legacy code page that can't print "Á" or "→".
 for _stream in (sys.stdout, sys.stderr):
@@ -560,12 +562,13 @@ def test_provider(provider):
 
 
 # ---------------------------------------------------------------- reasoning (via civ-intelligence-layer)
-REASON_STORE = reasoner.Store(REASONER_FILE)
+ACTOR_ID = os.environ.get("VIREAX_ACTOR_ID", "console-owner")
+REASON_STORE = reasoner.Store(REASONER_FILE, member_id=ACTOR_ID)
 RESEARCH = research.Store(RESEARCH_FILE)
 ORCH = reasoner.Orchestrator(os.environ.get("ORCH_URL", ""), os.environ.get("ORCH_TOKEN", ""))
-ACTOR_ID = os.environ.get("VIREAX_ACTOR_ID", "console-owner")
 ROUTER = fast.RouterClient(os.environ.get("ROUTER_URL", "http://127.0.0.1:8700"), os.environ.get("ROUTER_TOKEN", ""))
 AUDIT = nexus.AuditLog(AUDIT_FILE, AUDIT_CHECKPOINT)
+REASON_STORE.audit_source = lambda: list(AUDIT.events)   # memory is sent to models only if the audit log approved it
 RUN_ID_RE = re.compile(r"^[\w.:\-]{1,100}$")
 
 
@@ -578,10 +581,10 @@ def audit_try(event_type, payload, transaction_id=None):
         return None
 
 
-def audit_memory(kind, mid, text):
-    """Memory changes are commits: no durable audit record, no change (raises nexus.AuditError)."""
-    AUDIT.append("memory." + kind, {"memory_id": mid, "content_sha256": nexus.content_hash(text),
-                                    "chars": len(text or "")}, actor_id=ACTOR_ID)
+def audit_memory(event_type, payload, transaction_id=None):
+    """Memory changes are commits: no durable audit record, no change (raises nexus.AuditError).
+    Payloads carry hashes, ids and counts only; memory text never reaches the audit log."""
+    return AUDIT.append(event_type, payload, actor_id=ACTOR_ID, transaction_id=transaction_id)
 
 
 # ---------------------------------------------------------------- static assets
@@ -768,7 +771,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._deny()
             q = urllib.parse.parse_qs(url.query)
             if path == "/nexus/status":
-                return self._json(200, nexus.integration_status(AUDIT, ORCH, ROUTER, RESEARCH, REASON_STORE.settings()))
+                return self._json(200, nexus.integration_status(AUDIT, ORCH, ROUTER, RESEARCH, REASON_STORE.settings(),
+                                                                      lambda: REASON_STORE.memory_integrity(list(AUDIT.events))))
             if path == "/nexus/audit":
                 try:
                     limit = int((q.get("limit") or ["50"])[0])
@@ -791,6 +795,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authed():
                 return self._deny()
             return self._json(200, REASON_STORE.memory_view())
+        if path == "/reason/memory/transactions":
+            if not self._authed():
+                return self._deny()
+            return self._json(200, REASON_STORE.transactions_view(list(AUDIT.events)))
         if path == "/reason/bench":
             if not self._authed():
                 return self._deny()
@@ -870,8 +878,16 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/reason/config":
                     return self._json(200, {"settings": REASON_STORE.update_settings(act)})
                 if path == "/reason/memory":
-                    return self._json(200, REASON_STORE.memory_action(act, audit=audit_memory))
+                    if act.get("action") == "resolve_recovery":   # the server supplies the audit log, never the client
+                        act = {"action": "resolve_recovery", "approval_id": act.get("approval_id"),
+                               "audit_events": list(AUDIT.events)}
+                    else:
+                        act.pop("audit_events", None)
+                    return self._json(200, REASON_STORE.memory_action(act, audit=audit_memory, member_id=ACTOR_ID))
                 return self._json(200, {"benchmarks": REASON_STORE.bench_action(act)})
+            except memtx.TransactionError as e:
+                return self._json(409, {"error": f"Not saved: the memory transaction was refused ({e.code}).",
+                                        "transaction": e.code})
             except nexus.AuditError as e:
                 return self._json(503, {"error": f"Not saved: the audit log couldn't record this change ({e.code}). "
                                                  "Memory changes need an audit record. Check GET /nexus/audit.",
@@ -1118,7 +1134,8 @@ class Handler(BaseHTTPRequestHandler):
             audit_try("nexus.run.failed", dict(nexus.run_summary(result), reason="not_completed"), run_id)
             return self._sse_end({"error": msg}) if stream else self._json(502, {"error": msg, "result": result})
 
-        proposals = REASON_STORE.propose(result.get("memory_proposals"), source=(result.get("task") or {}).get("claim", "")[:120])
+        proposals = REASON_STORE.propose(result.get("memory_proposals"), source=(result.get("task") or {}).get("claim", "")[:120],
+                                         audit=audit_memory)
         trace = reasoner.trace_from(result, proposals, notes)
         done = audit_try("nexus.run.completed", nexus.run_summary(result), run_id)
         # The answer is advisory and already paid for, so it is returned either way; the trace says

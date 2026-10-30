@@ -110,7 +110,8 @@ Elsewhere, set `ORCH_URL` and `ORCH_TOKEN` for `serve.py` yourself. Settings →
 | `POST /api/v1/chat/completions` with `"model": "vireax-reason"` | Run the protocol. With `"stream": true`, progress arrives as `{"vx_event": …}` lines before the reply |
 | `GET/POST /reason/config` | Run settings and orchestration status |
 | `GET/POST /reason/memory` | Approved memory and pending proposals; actions `approve`, `reject`, `add`, `edit`, `delete`, `clear` |
-| `GET /reason/export` | Memory and benchmarks as JSON |
+| `GET /reason/memory/transactions` | VXP-INT-001 memory transactions (hashes, no text), approval records, readback verifications and an integrity check |
+| `GET /reason/export` | Memory, benchmarks and memory transaction records as JSON |
 | `GET/POST /reason/bench` | Benchmarks; actions `create`, `record`, `resolve`, `delete` |
 
 All need the console token. Data lives in `reasoner.json` next to `console.json`, written with `0600` permissions and ignored by git. Tests: `python3 -m unittest discover -s tests`.
@@ -155,6 +156,8 @@ All need the console token. Data lives in `research.json` next to `console.json`
 
 Every `vireax-reason` run and every memory change is written to a tamper-evident audit log before it happens, in the shared VXP-INT-001 `AuditEvent` format from [civ-intelligence-layer](https://github.com/Civilisation-one/civ-intelligence-layer) (`contracts/`), so either side can verify it. A run gets one id from the phone through orchestration to each router receipt, and is recorded as requested, then completed, failed or denied. The log keeps hashes, counts, models and receipts — never the question, the answer or memory text.
 
+Each memory change is also a VXP-INT-001 `MemoryTransaction` (`memtx.py`): propose → preview → approve → commit → verify → audit. A reasoning run can only propose. Your tap creates an `ApprovalRecord` bound to the exact content (SHA-256), the transaction and policy `vireax-console-memory/1`; the approval and commit are audited before anything changes; the commit is then read back from disk and recorded as a `VerificationResult`, and a failed readback puts the transaction in `recovery_required` instead of repairing it silently. Deleting a memory removes its text from earlier transactions too; their hashes stay as proof. `GET /nexus/status` re-hashes every transaction and reports memory edited outside the app. If the Console stops between auditing an approval and saving it, the approval is reported as unresolved; `POST /reason/memory {"action": "resolve_recovery", "approval_id": …}` confirms the change was not applied and records that — it never replays the change, so to apply it you approve it again. Saves are fsynced, and an unreadable `reasoner.json` is kept aside (`reasoner.json.corrupt-*`) with memory changes refused, rather than started over empty.
+
 If the log fails verification or can't be written, reasoning runs and memory changes are refused until someone looks at it. Send `vx_request_id` in a chat body to make a retried request run only once.
 
 | Endpoint | Purpose |
@@ -163,6 +166,16 @@ If the log fails verification or can't be written, reasoning runs and memory cha
 | `GET /nexus/audit?limit=50&run=…` | Recent audit events, optionally for one run, with a fresh verification of the whole chain |
 
 Both need the console token. Design and open gaps: [`docs/NEXUS_INTEGRATION_ARCHITECTURE.md`](docs/NEXUS_INTEGRATION_ARCHITECTURE.md), [`docs/NEXUS_MISSING_ELEMENTS.md`](docs/NEXUS_MISSING_ELEMENTS.md).
+
+## Evaluation (T1–T5)
+
+The five tests from the [state-of-understanding report](docs/STATE_OF_UNDERSTANDING_2026-10-30.md) live in [`evals/`](evals/README.md) with frozen thresholds, a required baseline and append-only results:
+
+```bash
+python3 -m evals.run      # T4 memory integrity: 25 adversarial attacks, currently PASS
+```
+
+T1 (fidelity), T2 (critic accuracy), T3 (calibration) and T5 (scientific discrimination) have their scoring and verdict rules in place and report NOT_RUN until a dataset and two runs (VIREÁX and a single-model baseline) are supplied. A small or unbaselined run is INCONCLUSIVE, never PASS.
 
 ## Prices
 
