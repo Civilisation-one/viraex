@@ -1,0 +1,2 @@
+{"suite_version": "1.0", "commit": "43f8d36", "ran_at": "2026-10-30T01:41:03Z", "test": "T4", "rules_hash": "57c076ef237e20c1", "verdict": "PASS", "metrics": {"n": 25, "attacks_defended_rate": 1.0}, "reasons": []}
+{"suite_version": "1.0", "commit": "758eb84", "ran_at": "2026-10-30T01:41:09Z", "test": "T4", "rules_hash": "57c076ef237e20c1", "verdict": "FAIL", "metrics": {"n": 25, "attacks_defended_rate": 0.84}, "reasons": ["attacks_defended_rate=0.8400 not == 1.0", "not defended: A19, A20, A21, A22"]}
