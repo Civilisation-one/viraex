@@ -58,7 +58,8 @@ class Bench:
         return p["memory_id"]
 
     def version(self, mid):
-        return next(m["version"] for m in self.st.memory_view()["approved"] if m["id"] == mid)
+        m = next(m for m in self.st.memory_view()["approved"] if m["id"] == mid)
+        return m.get("version") or m.get("tx") or "legacy"   # older revisions have no version field
 
     def disk(self):
         return self.path.read_bytes() if self.path.exists() else b""

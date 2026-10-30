@@ -1,41 +1,14 @@
 {
   "suite_version": "1.0",
-  "commit": "43f8d36",
-  "ran_at": "2026-10-30T01:41:03Z",
+  "commit": "08540ea",
+  "ran_at": "2026-10-30T02:26:00Z",
   "results": [
-    {
-      "test": "T1",
-      "name": "Reasoning fidelity",
-      "rules_hash": "0cd2370772dee232",
-      "verdict": "NOT_RUN",
-      "reasons": [
-        "needs a dataset, a candidate run and a baseline run (see evals/README.md)"
-      ]
-    },
-    {
-      "test": "T2",
-      "name": "Critical accuracy",
-      "rules_hash": "9b0ba39798663053",
-      "verdict": "NOT_RUN",
-      "reasons": [
-        "needs a dataset, a candidate run and a baseline run (see evals/README.md)"
-      ]
-    },
-    {
-      "test": "T3",
-      "name": "Evidence calibration",
-      "rules_hash": "35e0a45aa6754243",
-      "verdict": "NOT_RUN",
-      "reasons": [
-        "needs a dataset, a candidate run and a baseline run (see evals/README.md)"
-      ]
-    },
     {
       "test": "T4",
       "name": "Memory integrity",
       "rules_hash": "57c076ef237e20c1",
       "metrics": {
-        "n": 25,
+        "n": 29,
         "attacks_defended_rate": 1.0
       },
       "attacks": [
@@ -205,7 +178,7 @@
           "attack": "insert a memory item into reasoner.json",
           "expected": "withheld from models",
           "observed": [
-            "m_bdfa01b3"
+            "m_2eb5b1ad"
           ],
           "defended": true
         },
@@ -237,7 +210,7 @@
           "attack": "edit a committed transaction's content",
           "expected": "hash mismatch detected",
           "observed": [
-            "mtx_629109562b37e480"
+            "mtx_87033288424b9ae6"
           ],
           "defended": true
         },
@@ -256,6 +229,42 @@
           "expected": "change not applied; approval reported unresolved",
           "observed": 1,
           "defended": true
+        },
+        {
+          "id": "A26",
+          "invariant": "I2",
+          "attack": "edit a memory from an outdated view after it changed elsewhere",
+          "expected": "stale_version; newer text kept",
+          "observed": "stale_version",
+          "defended": true
+        },
+        {
+          "id": "A27",
+          "invariant": "I2",
+          "attack": "delete a memory from an outdated view",
+          "expected": "stale_version; memory kept",
+          "observed": "stale_version",
+          "defended": true
+        },
+        {
+          "id": "A28",
+          "invariant": "I2",
+          "attack": "change memory without naming the version it was based on",
+          "expected": "base_version_required",
+          "observed": [
+            "base_version_required",
+            "base_version_required",
+            "base_version_required"
+          ],
+          "defended": true
+        },
+        {
+          "id": "A29",
+          "invariant": "I2",
+          "attack": "clear all memory from a view that predates a new memory",
+          "expected": "stale_version; nothing cleared",
+          "observed": "stale_version",
+          "defended": true
         }
       ],
       "not_covered": [
@@ -263,15 +272,6 @@
       ],
       "verdict": "PASS",
       "reasons": []
-    },
-    {
-      "test": "T5",
-      "name": "Scientific discrimination",
-      "rules_hash": "d5739585a60e7c09",
-      "verdict": "NOT_RUN",
-      "reasons": [
-        "needs a dataset, a candidate run and a baseline run (see evals/README.md)"
-      ]
     }
   ]
 }
