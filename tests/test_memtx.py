@@ -394,5 +394,37 @@ class Hardening(unittest.TestCase):
         self.assertEqual(self.audit.log.events, [])
 
 
+
+class WithheldMemory(unittest.TestCase):
+    """v0.5: only verified memory reaches a model; unverified items are withheld until the member re-saves them."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "reasoner.json")
+        self.audit = Recorder(self.dir.name)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_legacy_item_is_withheld_until_the_member_saves_it(self):
+        Path(self.path).write_text(json.dumps({"memory": [{"id": "m_old", "text": "old note"}]}), "utf-8")
+        st = reasoner.Store(self.path)
+        st.audit_source = lambda: list(self.audit.log.events)
+        self.assertEqual(st.approved_memory(), [])
+        self.assertEqual(st.memory_view()["approved"][0]["verified"], False)
+        st.memory_action({"action": "edit", "id": "m_old", "text": "old note"}, audit=self.audit)
+        self.assertEqual(st.approved_memory(), [{"ref": "m_old", "text": "old note"}])
+        self.assertTrue(st.memory_integrity(list(self.audit.log.events))["ok"])
+
+    def test_approval_missing_from_the_audit_log_is_withheld(self):
+        st = reasoner.Store(self.path)
+        p = st.propose([{"text": "prefers SI units"}], "q", audit=self.audit)[0]
+        st.memory_action({"action": "approve", "id": p["id"]}, audit=self.audit)
+        st.audit_source = lambda: []          # a log that never recorded the approval
+        self.assertEqual(st.approved_memory(), [])
+        st.audit_source = lambda: list(self.audit.log.events)
+        self.assertEqual([m["text"] for m in st.approved_memory()], ["prefers SI units"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -167,6 +167,16 @@ If the log fails verification or can't be written, reasoning runs and memory cha
 
 Both need the console token. Design and open gaps: [`docs/NEXUS_INTEGRATION_ARCHITECTURE.md`](docs/NEXUS_INTEGRATION_ARCHITECTURE.md), [`docs/NEXUS_MISSING_ELEMENTS.md`](docs/NEXUS_MISSING_ELEMENTS.md).
 
+## Evaluation (T1–T5)
+
+The five tests from the [state-of-understanding report](docs/STATE_OF_UNDERSTANDING_2026-10-30.md) live in [`evals/`](evals/README.md) with frozen thresholds, a required baseline and append-only results:
+
+```bash
+python3 -m evals.run      # T4 memory integrity: 25 adversarial attacks, currently PASS
+```
+
+T1 (fidelity), T2 (critic accuracy), T3 (calibration) and T5 (scientific discrimination) have their scoring and verdict rules in place and report NOT_RUN until a dataset and two runs (VIREÁX and a single-model baseline) are supplied. A small or unbaselined run is INCONCLUSIVE, never PASS.
+
 ## Prices
 
 Default prices are USD per million tokens, checked on 15 October 2026. The Anthropic prices come from Anthropic's pricing page; the others come from price trackers. Edit them in the app (tap the cost line → **Edit prices**). Check the provider model IDs with **Test key**, which lists each provider's real model names.

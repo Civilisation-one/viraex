@@ -142,6 +142,7 @@ class Store:
         d.setdefault("memory_recoveries", [])     # decisions on approvals that never reached a commit
         d.setdefault("memory_tx_archive", [])     # compact commitments of pruned, superseded transactions
         self.member_id = member_id
+        self.audit_source = None   # callable returning the audit events; set by the server (serve.py)
         d.setdefault("benchmarks", [])
 
     def save(self):
@@ -203,14 +204,53 @@ class Store:
             return self.settings()
 
     # -- memory: approved items are the only ones ever sent to a model
+    def _approval_hashes(self, audit_events):
+        """tx id -> content hashes the member approved, from the hash-chained audit log."""
+        out = {}
+        for e in audit_events or []:
+            if e.get("eventType") == "memory.approval":
+                out.setdefault(e.get("transactionId"), set()).add((e.get("payload") or {}).get("tx_content_sha256"))
+        return out
+
+    def _verified(self, m, by_id, approvals, audited=None):
+        """A stored item counts as approved memory only when it is bound to a committed transaction whose
+        content hash matches the stored text, whose ApprovalRecord names that same hash, and (when the
+        audit log is supplied) whose memory.approval audit event names it too. Anything else (text changed
+        on disk, an item written into reasoner.json outside the app, a consistent rewrite of the file, or an
+        item saved before transactions existed) is withheld from models."""
+        t = by_id.get(m.get("tx"))
+        if not t or t.get("state") != "committed":
+            return False
+        c, h = t.get("content"), t.get("contentSha256")
+        if not (isinstance(c, dict) and "text" in c and memtx.content_sha256(dict(c, text=m.get("text"))) == h):
+            return False
+        a = approvals.get(t.get("approvalId"))
+        if not a or a.get("resourceContentSha256") != h or a.get("resourceId") != t["id"]:
+            return False
+        return audited is None or h in audited.get(t["id"], set())
+
+    def _verify_all(self):
+        by_id = {t["id"]: t for t in self.data["memory_tx"]}
+        approvals = {a["id"]: a for a in self.data["memory_approvals"]}
+        audited = self._approval_hashes(self.audit_source()) if self.audit_source else None
+        return {m["id"]: self._verified(m, by_id, approvals, audited) for m in self.data["memory"]}
+
     def approved_memory(self):
+        """Verified items only (see _verified). Detection without exclusion would still send tampered
+        or injected text to a model, so integrity failures are excluded here, not just reported."""
         with self.lock:
-            return [{"ref": m["id"], "text": m["text"]} for m in self.data["memory"]]
+            ok = self._verify_all()
+            return [{"ref": m["id"], "text": m["text"]} for m in self.data["memory"] if ok[m["id"]]]
+
+    def withheld_memory(self):
+        with self.lock:
+            return [mid for mid, ok in self._verify_all().items() if not ok]
 
     def memory_view(self):
         with self.lock:
-            return {"approved": json.loads(json.dumps(self.data["memory"])),
-                    "pending": json.loads(json.dumps(self.data["proposals"]))}
+            withheld = set(self.withheld_memory())
+            approved = [dict(m, verified=m["id"] not in withheld) for m in json.loads(json.dumps(self.data["memory"]))]
+            return {"approved": approved, "pending": json.loads(json.dumps(self.data["proposals"]))}
 
     def propose(self, items, source, proposer_id=PROPOSER_MODEL, audit=None):
         """Model output can only propose. Each new proposal opens a VXP-INT-001 MemoryTransaction in
@@ -544,12 +584,20 @@ class Store:
                 c = (by_id.get(m.get("tx")) or {}).get("content")
                 if isinstance(c, dict) and "text" in c and memtx.content_sha256(dict(c, text=m.get("text"))) != by_id[m["tx"]]["contentSha256"]:
                     changed.append(m["id"])
+            unaudited = []   # memory whose approved hash is not the one the audit log recorded
+            if audit_events is not None:
+                audited = self._approval_hashes(audit_events)
+                unaudited = [m["id"] for m in self.data["memory"] if m.get("tx") in by_id
+                             and by_id[m["tx"]]["contentSha256"] not in audited.get(m["tx"], set())]
             recovery = [t["id"] for t in txs if t["state"] in ("recovery_required", "recovery_verified")]
             orphans = [u["approval_id"] for u in self.unresolved_approvals(audit_events)] if audit_events is not None else []
-            return {"ok": h["ok"] and not unbound and not changed and not recovery and not orphans and not self.load_error,
+            return {"ok": (h["ok"] and not unbound and not changed and not unaudited and not recovery and not orphans
+                           and not self.load_error),
+                    "memory_not_in_audit": unaudited,
                     "transactions": h["checked"], "redacted": h["redacted"], "hash_mismatch": h["mismatched"],
                     "memory_without_commit": unbound, "memory_content_mismatch": changed, "recovery_required": recovery,
-                    "unresolved_approvals": orphans, "legacy_untracked": untracked, "load_error": self.load_error}
+                    "unresolved_approvals": orphans, "legacy_untracked": untracked, "load_error": self.load_error,
+                    "withheld_from_models": self.withheld_memory()}
 
     # -- benchmarks: criteria are frozen at creation; records are append-only
     def benchmarks(self):

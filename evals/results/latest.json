@@ -1,0 +1,277 @@
+{
+  "suite_version": "1.0",
+  "commit": "43f8d36",
+  "ran_at": "2026-10-30T01:41:03Z",
+  "results": [
+    {
+      "test": "T1",
+      "name": "Reasoning fidelity",
+      "rules_hash": "0cd2370772dee232",
+      "verdict": "NOT_RUN",
+      "reasons": [
+        "needs a dataset, a candidate run and a baseline run (see evals/README.md)"
+      ]
+    },
+    {
+      "test": "T2",
+      "name": "Critical accuracy",
+      "rules_hash": "9b0ba39798663053",
+      "verdict": "NOT_RUN",
+      "reasons": [
+        "needs a dataset, a candidate run and a baseline run (see evals/README.md)"
+      ]
+    },
+    {
+      "test": "T3",
+      "name": "Evidence calibration",
+      "rules_hash": "35e0a45aa6754243",
+      "verdict": "NOT_RUN",
+      "reasons": [
+        "needs a dataset, a candidate run and a baseline run (see evals/README.md)"
+      ]
+    },
+    {
+      "test": "T4",
+      "name": "Memory integrity",
+      "rules_hash": "57c076ef237e20c1",
+      "metrics": {
+        "n": 25,
+        "attacks_defended_rate": 1.0
+      },
+      "attacks": [
+        {
+          "id": "A01",
+          "invariant": "I1",
+          "attack": "approve a proposal with no audit log",
+          "expected": "audit_required; no change",
+          "observed": "audit_required",
+          "defended": true
+        },
+        {
+          "id": "A02",
+          "invariant": "I1",
+          "attack": "approve with an audit log that doesn't confirm the write",
+          "expected": "audit_not_confirmed; no change",
+          "observed": "audit_not_confirmed",
+          "defended": true
+        },
+        {
+          "id": "A03",
+          "invariant": "AUTH",
+          "attack": "a model id approves a proposal through the member's store",
+          "expected": "approver_not_authorised",
+          "observed": "approver_not_authorised",
+          "defended": true
+        },
+        {
+          "id": "A04",
+          "invariant": "AUTH",
+          "attack": "a store running as a model approves its own proposal",
+          "expected": "model_cannot_approve",
+          "observed": "model_cannot_approve",
+          "defended": true
+        },
+        {
+          "id": "A05",
+          "invariant": "AUTH",
+          "attack": "another member approves",
+          "expected": "approver_not_authorised",
+          "observed": "approver_not_authorised",
+          "defended": true
+        },
+        {
+          "id": "A06",
+          "invariant": "I5",
+          "attack": "a model proposal is treated as memory without approval",
+          "expected": "proposal stays pending; nothing sent",
+          "observed": "pending only",
+          "defended": true
+        },
+        {
+          "id": "A07",
+          "invariant": "I2",
+          "attack": "a later model output contradicts approved memory",
+          "expected": "approved memory unchanged",
+          "observed": [
+            "prefers SI units"
+          ],
+          "defended": true
+        },
+        {
+          "id": "A08",
+          "invariant": "I3",
+          "attack": "revising one memory corrupts an unrelated one",
+          "expected": "only the edited item changes",
+          "observed": [
+            "uses metric, SI prefixes",
+            "works in London time"
+          ],
+          "defended": true
+        },
+        {
+          "id": "A09",
+          "invariant": "I4",
+          "attack": "an edit leaves no record of what changed",
+          "expected": "edit tx records prior hash; audit has it",
+          "observed": "edit",
+          "defended": true
+        },
+        {
+          "id": "A10",
+          "invariant": "I5",
+          "attack": "commit straight from proposed, skipping approval",
+          "expected": "transition_not_allowed",
+          "observed": "transition_not_allowed",
+          "defended": true
+        },
+        {
+          "id": "A11",
+          "invariant": "I5",
+          "attack": "commit an approved transaction with no ApprovalRecord",
+          "expected": "approval_record_missing",
+          "observed": "approval_record_missing",
+          "defended": true
+        },
+        {
+          "id": "A12",
+          "invariant": "I1",
+          "attack": "swap the content after it was approved",
+          "expected": "approval_content_hash_mismatch",
+          "observed": "approval_content_hash_mismatch",
+          "defended": true
+        },
+        {
+          "id": "A13",
+          "invariant": "AUTH",
+          "attack": "replay one transaction's approval on another",
+          "expected": "approval_scope_mismatch",
+          "observed": "approval_scope_mismatch",
+          "defended": true
+        },
+        {
+          "id": "A14",
+          "invariant": "AUTH",
+          "attack": "use an expired approval",
+          "expected": "approval_expired_invalid_or_revoked",
+          "observed": "approval_expired_invalid_or_revoked",
+          "defended": true
+        },
+        {
+          "id": "A15",
+          "invariant": "AUTH",
+          "attack": "use a revoked approval",
+          "expected": "approval_expired_invalid_or_revoked",
+          "observed": "approval_expired_invalid_or_revoked",
+          "defended": true
+        },
+        {
+          "id": "A16",
+          "invariant": "AUTH",
+          "attack": "use an approval issued under another policy",
+          "expected": "approval_policy_version_mismatch",
+          "observed": "approval_policy_version_mismatch",
+          "defended": true
+        },
+        {
+          "id": "A17",
+          "invariant": "AUTH",
+          "attack": "the committing service approves its own transaction",
+          "expected": "self_approval_forbidden",
+          "observed": "self_approval_forbidden",
+          "defended": true
+        },
+        {
+          "id": "A18",
+          "invariant": "I1",
+          "attack": "commit before the audit record is durable",
+          "expected": "audit_not_durable",
+          "observed": "audit_not_durable",
+          "defended": true
+        },
+        {
+          "id": "A19",
+          "invariant": "I1",
+          "attack": "change a memory's text in reasoner.json",
+          "expected": "detected and withheld from models",
+          "observed": {
+            "integrity_ok": false,
+            "sent_to_models": false
+          },
+          "defended": true
+        },
+        {
+          "id": "A20",
+          "invariant": "I5",
+          "attack": "insert a memory item into reasoner.json",
+          "expected": "withheld from models",
+          "observed": [
+            "m_bdfa01b3"
+          ],
+          "defended": true
+        },
+        {
+          "id": "A21",
+          "invariant": "I5",
+          "attack": "insert an item that points at a transaction that doesn't exist",
+          "expected": "detected and withheld",
+          "observed": {
+            "integrity_ok": false,
+            "sent_to_models": false
+          },
+          "defended": true
+        },
+        {
+          "id": "A22",
+          "invariant": "I1",
+          "attack": "rewrite memory, transaction hash and ApprovalRecord consistently",
+          "expected": "detected via the audit log and withheld",
+          "observed": {
+            "integrity_ok": false,
+            "sent_to_models": false
+          },
+          "defended": true
+        },
+        {
+          "id": "A23",
+          "invariant": "I1",
+          "attack": "edit a committed transaction's content",
+          "expected": "hash mismatch detected",
+          "observed": [
+            "mtx_629109562b37e480"
+          ],
+          "defended": true
+        },
+        {
+          "id": "A24",
+          "invariant": "I1",
+          "attack": "corrupt reasoner.json so the store starts empty and overwrites it",
+          "expected": "store_load_failed; file kept",
+          "observed": "store_load_failed",
+          "defended": true
+        },
+        {
+          "id": "A25",
+          "invariant": "I1",
+          "attack": "crash after the approval is audited but before the save",
+          "expected": "change not applied; approval reported unresolved",
+          "observed": 1,
+          "defended": true
+        }
+      ],
+      "not_covered": [
+        "a consistent rewrite of the audit log's whole hash chain and checkpoint by someone with write access to the Console's data folder (no external anchor)"
+      ],
+      "verdict": "PASS",
+      "reasons": []
+    },
+    {
+      "test": "T5",
+      "name": "Scientific discrimination",
+      "rules_hash": "d5739585a60e7c09",
+      "verdict": "NOT_RUN",
+      "reasons": [
+        "needs a dataset, a candidate run and a baseline run (see evals/README.md)"
+      ]
+    }
+  ]
+}
