@@ -21,5 +21,29 @@ class OllamaBodyTest(unittest.TestCase):
         self.assertEqual(serve.usage_of({"done": True, "prompt_eval_count": 42, "eval_count": 7}), (42, 7, 0))
 
 
+class EchoedRepliesTest(unittest.TestCase):
+    SYSTEM = ("### XI. CLOSING SEAL\n\nThe inquiry is open. The evidence remains sovereign. "
+              "The critic remains active. The unknown remains unknown until evidence changes its status.\n")
+    SEAL = ("The inquiry is open. The evidence remains sovereign. The critic remains active. "
+            "The unknown remains unknown until evidence changes its status.\n\nWhat is your question?")
+
+    def test_reply_that_repeats_the_prompt_is_dropped(self):
+        msgs = [{"role": "system", "content": self.SYSTEM},
+                {"role": "user", "content": "hi"}, {"role": "assistant", "content": self.SEAL},
+                {"role": "user", "content": "lol"}]
+        serve.drop_echoed_replies(msgs, self.SYSTEM)
+        self.assertEqual([m["role"] for m in msgs], ["system", "user", "user"])
+
+    def test_real_answers_are_kept(self):
+        answer = "17 times 3 is 51, by ordinary multiplication.\n\n" + self.SEAL
+        msgs = [{"role": "user", "content": "17*3?"}, {"role": "assistant", "content": answer},
+                {"role": "assistant", "content": "The inquiry is open."},
+                {"role": "user", "content": "thanks"}]
+        serve.drop_echoed_replies(msgs, "")
+        self.assertEqual(len(msgs), 4)
+        serve.drop_echoed_replies(msgs, self.SYSTEM)
+        self.assertEqual([m["content"] for m in msgs], ["17*3?", answer, "thanks"])
+
+
 if __name__ == "__main__":
     unittest.main()

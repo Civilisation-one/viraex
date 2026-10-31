@@ -668,6 +668,29 @@ def keep_model_system(msgs, model):
     return msgs
 
 
+def drop_echoed_replies(msgs, system):
+    """Remove earlier assistant replies that only repeat the model's own SYSTEM prompt.
+
+    A small model that once answers with a line of its prompt (VIREÁX's closing seal) copies
+    that reply on every later turn if it stays in the history. Such a reply holds nothing the
+    model doesn't already have, so it's left out of what is sent."""
+    norm = lambda s: " ".join(str(s or "").split())
+    sys_text = norm(system)
+    if not sys_text:
+        return msgs
+    keep = []
+    for m in msgs:
+        if m.get("role") == "assistant" and isinstance(m.get("content"), str) and not m.get("tool_calls"):
+            paras = [norm(p) for p in re.split(r"\n\s*\n", m["content"])]
+            echoed = [p for p in paras if p and p in sys_text]
+            rest = " ".join(p for p in paras if p and p not in sys_text)
+            if echoed and len(rest) < 40:
+                continue
+        keep.append(m)
+    msgs[:] = keep
+    return msgs
+
+
 def ollama_body(req, stream):
     """Native /api/chat body for an OpenAI-style request."""
     opts = {}
@@ -1284,7 +1307,8 @@ class Handler(BaseHTTPRequestHandler):
         else:
             msgs.insert(0, {"role": "system", "content": extra})
         keep_model_system(msgs, body["model"])
-        state = {"model": body["model"], "messages": msgs, "options": body.get("options"), "roots": roots}
+        drop_echoed_replies(msgs, ollama_model_system(body["model"]))
+        state ={"model": body["model"], "messages": msgs, "options": body.get("options"), "roots": roots}
         self._sse_open(extra_headers)
         self._agent_loop(state)
 
@@ -1446,6 +1470,7 @@ class Handler(BaseHTTPRequestHandler):
         stream = bool(req.get("stream"))
         body = ollama_body(req, stream)
         keep_model_system(body["messages"], body["model"])
+        drop_echoed_replies(body["messages"], ollama_model_system(body["model"]))
         r = urllib.request.Request(UPSTREAM + "/api/chat", data=json.dumps(body).encode(),
                                    headers={"Content-Type": "application/json"}, method="POST")
         try:
