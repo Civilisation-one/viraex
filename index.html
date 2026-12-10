@@ -672,8 +672,8 @@ button { cursor: pointer; }
     </div>
 
     <div class="tab" id="tab-providers" role="tabpanel" hidden>
-      <div class="toggle"><span>Send provider chats through the MKONE router</span><label class="switch"><input type="checkbox" id="gRouter" aria-label="Send provider chats through the MKONE router"><span></span></label></div>
-      <p class="hint" id="gRouterHint">On: chats with a provider's model go to civ-intelligence-layer with that model as a route hint, so policy, budgets and receipts apply. Off: the Console calls the provider directly with the key below.</p>
+      <div class="toggle"><span>Send provider chats through the MKONE router</span><label class="switch"><input type="checkbox" id="gRouter" checked disabled aria-label="Send provider chats through the MKONE router"><span></span></label></div>
+      <p class="hint" id="gRouterHint">Always on (ADR-001): chats with a provider's model go to civ-intelligence-layer with that model as a route hint, so policy, budgets and receipts apply. Provider API keys belong in the router, not here; the Console makes no direct provider calls.</p>
       <p class="test-out" style="margin:0">Keys are stored on the console server (notyour), never on this phone. Only the last four characters are shown.</p>
       <div id="provCards" style="display:grid;gap:12px"></div>
     </div>
@@ -1374,7 +1374,7 @@ button { cursor: pointer; }
   function renderProviders() {
     const wrap = $("provCards");
     if (!server) { wrap.innerHTML = `<p class="test-out">Couldn't reach the console server.</p>`; return; }
-    $("gRouter").checked = server.global.router_only !== false;
+    $("gRouter").checked = true;
     wrap.innerHTML = PROVIDERS.map(([p, name]) => {
       const row = server.providers[p];
       return `<article class="pcard${row.enabled ? "" : " off"}" data-p="${p}">
@@ -1587,12 +1587,7 @@ button { cursor: pointer; }
     }
   };
 
-  $("gRouter").onchange = async (e) => {
-    try {
-      server = await api("/config", { method: "POST", body: { global: { router_only: e.target.checked } } });
-      flash(e.target.checked ? "Provider chats go through the router" : "Provider chats go direct");
-    } catch (err) { e.target.checked = !e.target.checked; $("gRouterHint").textContent = "Not saved: " + err.message; }
-  };
+  // ADR-001: the router switch is fixed on; there is no direct-provider mode to switch to.
 
   // ---- research mode: tasks, claims with evidence, runs, reports ----
   let xmeta = null, xtask = null;

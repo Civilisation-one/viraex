@@ -121,16 +121,30 @@ class ServerResearchTest(unittest.TestCase):
         self.assertEqual(req["route_hint"], {"model_id": "anthropic/claude-sonnet-5-5"})
         self.assertEqual(req["purpose"], "console.provider_chat")
 
-    def test_2_switch_off_is_explicit(self):
+    def test_2_router_only_cannot_be_switched_off(self):
+        """ADR-001: there is no direct-provider path to switch to."""
         st, cfg = self.call("GET", "/config")
         self.assertTrue(cfg["global"]["router_only"])
-        st, cfg = self.call("POST", "/config", {"global": {"router_only": False}})
-        self.assertFalse(cfg["global"]["router_only"])
+        st, out = self.call("POST", "/config", {"global": {"router_only": False}})
+        self.assertEqual(st, 400, out)
+        st, cfg = self.call("GET", "/config")
+        self.assertTrue(cfg["global"]["router_only"])
+        # a provider model still goes to the router, even with no router_only override possible
         Stub.seen.clear()
-        # no key stored, so with routing off the request falls back to VIREÁX (unreachable here), not the router
-        self.call("POST", "/api/v1/chat/completions", {"model": "claude-sonnet-5-5", "messages": [{"role": "user", "content": "hi"}]})
-        self.assertFalse(any(p == "/v1/route" for p, _ in Stub.seen))
-        self.call("POST", "/config", {"global": {"router_only": True}})
+        st, out = self.call("POST", "/api/v1/chat/completions",
+                            {"model": "gpt-6.1-sol", "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(st, 200, out)
+        self.assertEqual(Stub.seen[-1][0], "/v1/route")
+
+    def test_2b_provider_keys_are_refused_and_never_used(self):
+        st, out = self.call("POST", "/config", {"providers": {"openai": {"key": "sk-not-allowed-here"}}})
+        self.assertEqual(st, 400, out)
+        st, cfg = self.call("GET", "/config")
+        self.assertFalse(cfg["providers"]["openai"]["has_key"])
+        st, out = self.call("POST", "/providers/openai/test")
+        self.assertEqual(st, 200)
+        self.assertFalse(out["ok"])
+        self.assertIn("router", out["message"])
 
     def test_3_research_needs_token(self):
         st, out = self.call("GET", "/research", token="wrong")
