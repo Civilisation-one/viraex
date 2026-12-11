@@ -1,0 +1,139 @@
+{
+  "E1_teleport_fidelity": {
+    "states": 200,
+    "min_fidelity": 1.0,
+    "mean_fidelity": 1.0,
+    "dynamic_circuit_shots_8000": [
+      {
+        "ideal_bloch": [
+          -0.341,
+          -0.113,
+          0.933
+        ],
+        "measured_bloch": [
+          -0.336,
+          -0.105,
+          0.928
+        ],
+        "max_abs_error": 0.008
+      },
+      {
+        "ideal_bloch": [
+          0.451,
+          -0.772,
+          -0.447
+        ],
+        "measured_bloch": [
+          0.454,
+          -0.767,
+          -0.442
+        ],
+        "max_abs_error": 0.005
+      },
+      {
+        "ideal_bloch": [
+          0.034,
+          -0.951,
+          0.308
+        ],
+        "measured_bloch": [
+          0.032,
+          -0.949,
+          0.302
+        ],
+        "max_abs_error": 0.006
+      }
+    ]
+  },
+  "E2_without_classical_bits": {
+    "states": 200,
+    "mean_fidelity_without_bits": 0.5,
+    "max_trace_distance_from_I_over_2": 3.33e-16,
+    "meaning": "Bob's qubit is I/2 for every input: 0 bits reach him until the classical message does."
+  },
+  "E3_E4_tagged_states": [
+    {
+      "theta_deg": 90,
+      "tag_kept_coherent": {
+        "fidelity": 1.0,
+        "coherence": 0.5
+      },
+      "tag_read_first": {
+        "fidelity": 0.5,
+        "coherence": 0.0,
+        "purity": 0.5
+      }
+    },
+    {
+      "theta_deg": 60,
+      "tag_kept_coherent": {
+        "fidelity": 1.0,
+        "coherence": 0.433
+      },
+      "tag_read_first": {
+        "fidelity": 0.625,
+        "coherence": 0.0,
+        "purity": 0.625
+      }
+    },
+    {
+      "theta_deg": 30,
+      "tag_kept_coherent": {
+        "fidelity": 1.0,
+        "coherence": 0.25
+      },
+      "tag_read_first": {
+        "fidelity": 0.875,
+        "coherence": 0.0,
+        "purity": 0.875
+      }
+    }
+  ],
+  "E5_tag_capacity": {
+    "single_qubit_tags": [
+      {
+        "tag_bits_packed": 1,
+        "tag_values": 2,
+        "holevo_bound_bits_recoverable": 0.9277
+      },
+      {
+        "tag_bits_packed": 2,
+        "tag_values": 4,
+        "holevo_bound_bits_recoverable": 0.9894
+      },
+      {
+        "tag_bits_packed": 3,
+        "tag_values": 8,
+        "holevo_bound_bits_recoverable": 1.0
+      },
+      {
+        "tag_bits_packed": 4,
+        "tag_values": 16,
+        "holevo_bound_bits_recoverable": 1.0
+      },
+      {
+        "tag_bits_packed": 6,
+        "tag_values": 64,
+        "holevo_bound_bits_recoverable": 1.0
+      }
+    ],
+    "superdense_coding": {
+      "messages_decoded_correctly": "4/4",
+      "bits_per_qubit_sent": 2,
+      "cost": "1 pre-shared entangled pair per 2 bits"
+    }
+  },
+  "E6_resource_ledger": {
+    "per_teleported_qubit": {
+      "entangled_pairs_consumed": 1,
+      "classical_bits_sent": 2,
+      "gates_in_protocol": {
+        "cx": 3,
+        "h": 2,
+        "cz": 1
+      },
+      "logical_operations_on_the_data": 0
+    },
+    "meaning": "Teleportation relocates a state. It applies no function to it; any computation must be a separate algorithm run before or after."
+  }
+}

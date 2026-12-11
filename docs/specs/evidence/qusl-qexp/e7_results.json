@@ -1,0 +1,408 @@
+{
+  "experiment": "QUSL-QEXP-002 (E7)",
+  "platform": "Qiskit Aer simulation",
+  "seeds": [
+    11,
+    23,
+    37
+  ],
+  "shots": 4000,
+  "task1_bernstein_vazirani": {
+    "ideal": [
+      {
+        "n": 4,
+        "hidden_string": "1001",
+        "A_classical": {
+          "queries": 4,
+          "success": 1.0,
+          "method": "query e_1..e_n; each answer is one bit of s"
+        },
+        "B": {
+          "queries": 1,
+          "success": 1.0,
+          "chance_level": 0.0625,
+          "qubits": 5,
+          "two_qubit_gates": 2,
+          "depth": 6,
+          "measurements": 4
+        },
+        "C-kept": {
+          "queries": 1,
+          "success": 0.0612,
+          "chance_level": 0.0625,
+          "qubits": 9,
+          "two_qubit_gates": 6,
+          "depth": 6,
+          "measurements": 4
+        },
+        "C-uncomputed": {
+          "queries": 1,
+          "success": 1.0,
+          "chance_level": 0.0625,
+          "qubits": 9,
+          "two_qubit_gates": 10,
+          "depth": 7,
+          "measurements": 4
+        },
+        "D": {
+          "queries": 1,
+          "success": 0.0597,
+          "chance_level": 0.0625,
+          "qubits": 9,
+          "two_qubit_gates": 6,
+          "depth": 6,
+          "measurements": 8
+        }
+      },
+      {
+        "n": 6,
+        "hidden_string": "000010",
+        "A_classical": {
+          "queries": 6,
+          "success": 1.0,
+          "method": "query e_1..e_n; each answer is one bit of s"
+        },
+        "B": {
+          "queries": 1,
+          "success": 1.0,
+          "chance_level": 0.0156,
+          "qubits": 7,
+          "two_qubit_gates": 1,
+          "depth": 5,
+          "measurements": 6
+        },
+        "C-kept": {
+          "queries": 1,
+          "success": 0.0165,
+          "chance_level": 0.0156,
+          "qubits": 13,
+          "two_qubit_gates": 7,
+          "depth": 5,
+          "measurements": 6
+        },
+        "C-uncomputed": {
+          "queries": 1,
+          "success": 1.0,
+          "chance_level": 0.0156,
+          "qubits": 13,
+          "two_qubit_gates": 13,
+          "depth": 6,
+          "measurements": 6
+        },
+        "D": {
+          "queries": 1,
+          "success": 0.0155,
+          "chance_level": 0.0156,
+          "qubits": 13,
+          "two_qubit_gates": 7,
+          "depth": 5,
+          "measurements": 12
+        }
+      },
+      {
+        "n": 8,
+        "hidden_string": "11111011",
+        "A_classical": {
+          "queries": 8,
+          "success": 1.0,
+          "method": "query e_1..e_n; each answer is one bit of s"
+        },
+        "B": {
+          "queries": 1,
+          "success": 1.0,
+          "chance_level": 0.0039,
+          "qubits": 9,
+          "two_qubit_gates": 7,
+          "depth": 11,
+          "measurements": 8
+        },
+        "C-kept": {
+          "queries": 1,
+          "success": 0.0045,
+          "chance_level": 0.0039,
+          "qubits": 17,
+          "two_qubit_gates": 15,
+          "depth": 11,
+          "measurements": 8
+        },
+        "C-uncomputed": {
+          "queries": 1,
+          "success": 1.0,
+          "chance_level": 0.0039,
+          "qubits": 17,
+          "two_qubit_gates": 23,
+          "depth": 12,
+          "measurements": 8
+        },
+        "D": {
+          "queries": 1,
+          "success": 0.0048,
+          "chance_level": 0.0039,
+          "qubits": 17,
+          "two_qubit_gates": 15,
+          "depth": 11,
+          "measurements": 16
+        }
+      }
+    ],
+    "noise_sweep_n": 6,
+    "noise_sweep": [
+      {
+        "p": 0.0,
+        "B": {
+          "mean": 1.0,
+          "seed_spread": 0.0
+        },
+        "C-uncomputed": {
+          "mean": 1.0,
+          "seed_spread": 0.0
+        },
+        "C-kept": {
+          "mean": 0.0152,
+          "seed_spread": 0.0038
+        },
+        "D": {
+          "mean": 0.0163,
+          "seed_spread": 0.0033
+        }
+      },
+      {
+        "p": 0.002,
+        "B": {
+          "mean": 0.984,
+          "seed_spread": 0.0035
+        },
+        "C-uncomputed": {
+          "mean": 0.9678,
+          "seed_spread": 0.0005
+        },
+        "C-kept": {
+          "mean": 0.0169,
+          "seed_spread": 0.0003
+        },
+        "D": {
+          "mean": 0.0169,
+          "seed_spread": 0.0003
+        }
+      },
+      {
+        "p": 0.005,
+        "B": {
+          "mean": 0.9587,
+          "seed_spread": 0.0062
+        },
+        "C-uncomputed": {
+          "mean": 0.9274,
+          "seed_spread": 0.0002
+        },
+        "C-kept": {
+          "mean": 0.0172,
+          "seed_spread": 0.0003
+        },
+        "D": {
+          "mean": 0.0172,
+          "seed_spread": 0.0003
+        }
+      },
+      {
+        "p": 0.01,
+        "B": {
+          "mean": 0.9167,
+          "seed_spread": 0.0028
+        },
+        "C-uncomputed": {
+          "mean": 0.866,
+          "seed_spread": 0.0005
+        },
+        "C-kept": {
+          "mean": 0.0164,
+          "seed_spread": 0.0003
+        },
+        "D": {
+          "mean": 0.0164,
+          "seed_spread": 0.0003
+        }
+      },
+      {
+        "p": 0.02,
+        "B": {
+          "mean": 0.8421,
+          "seed_spread": 0.0022
+        },
+        "C-uncomputed": {
+          "mean": 0.7469,
+          "seed_spread": 0.0002
+        },
+        "C-kept": {
+          "mean": 0.0162,
+          "seed_spread": 0.0003
+        },
+        "D": {
+          "mean": 0.0162,
+          "seed_spread": 0.0003
+        }
+      },
+      {
+        "p": 0.05,
+        "B": {
+          "mean": 0.6427,
+          "seed_spread": 0.0045
+        },
+        "C-uncomputed": {
+          "mean": 0.4964,
+          "seed_spread": 0.0008
+        },
+        "C-kept": {
+          "mean": 0.0174,
+          "seed_spread": 0.0003
+        },
+        "D": {
+          "mean": 0.0174,
+          "seed_spread": 0.0003
+        }
+      }
+    ]
+  },
+  "task2_distributed_cnot": {
+    "ideal": {
+      "A_classical": {
+        "bell_fidelity": 0.5,
+        "negativity": 0.0,
+        "bell_pairs_used": 0,
+        "note": "Classical communication alone cannot create entanglement; 0.5 is the best fidelity any separable state reaches."
+      },
+      "B": {
+        "bell_fidelity": 1.0,
+        "negativity": 0.5,
+        "bell_pairs_used": 0,
+        "classical_bits_sent": 0,
+        "dynamic_circuit": {
+          "qubits": 4,
+          "two_qubit_gates": 1,
+          "depth": 2,
+          "measurements": 0
+        }
+      },
+      "C": {
+        "bell_fidelity": 1.0,
+        "negativity": 0.5,
+        "bell_pairs_used": 1,
+        "classical_bits_sent": 2,
+        "dynamic_circuit": {
+          "qubits": 4,
+          "two_qubit_gates": 3,
+          "depth": 9,
+          "measurements": 2
+        }
+      },
+      "D": {
+        "bell_fidelity": 0.5,
+        "negativity": -0.0,
+        "bell_pairs_used": 1,
+        "classical_bits_sent": 2,
+        "dynamic_circuit": {
+          "qubits": 4,
+          "two_qubit_gates": 3,
+          "depth": 10,
+          "measurements": 4
+        }
+      }
+    },
+    "dynamic_circuit_parity_check": {
+      "C": {
+        "ZZ": 1.0,
+        "XX": 1.0,
+        "entanglement_witnessed": true
+      },
+      "D": {
+        "ZZ": 1.0,
+        "XX": -0.008,
+        "entanglement_witnessed": false
+      }
+    },
+    "noise_sweep_bell_fidelity": [
+      {
+        "p": 0.0,
+        "B": 1.0,
+        "C": 1.0,
+        "D": 0.5
+      },
+      {
+        "p": 0.002,
+        "B": 0.9984,
+        "C": 0.9922,
+        "D": 0.4965
+      },
+      {
+        "p": 0.005,
+        "B": 0.996,
+        "C": 0.9807,
+        "D": 0.4914
+      },
+      {
+        "p": 0.01,
+        "B": 0.992,
+        "C": 0.9618,
+        "D": 0.483
+      },
+      {
+        "p": 0.02,
+        "B": 0.984,
+        "C": 0.9252,
+        "D": 0.467
+      },
+      {
+        "p": 0.05,
+        "B": 0.9601,
+        "C": 0.8246,
+        "D": 0.4246
+      }
+    ]
+  },
+  "stage2_E5_corrected": {
+    "rows": [
+      {
+        "tag_values": 2,
+        "states": "|0>, |1> (orthogonal)",
+        "holevo_bits": 1.0
+      },
+      {
+        "tag_values": 4,
+        "states": "tetrahedron",
+        "holevo_bits": 1.0
+      },
+      {
+        "tag_values": 6,
+        "states": "+/-X, +/-Y, +/-Z",
+        "holevo_bits": 1.0
+      }
+    ],
+    "ceiling": "1 bit per qubit for any number of tag values (Holevo); 2 bits per qubit sent with superdense coding, which spends one pre-shared Bell pair",
+    "correction": "QEXP-001 reported 0.9277 for 2 values because its test points were not orthogonal; with orthogonal states the value is exactly 1."
+  },
+  "stage2_E6_corrected": {
+    "per_teleported_qubit": {
+      "bell_pairs_consumed": 1,
+      "of_which_gates_to_make_the_pair": {
+        "h": 1,
+        "cx": 1
+      },
+      "bell_measurement": {
+        "cx": 1,
+        "h": 1,
+        "measure": 2
+      },
+      "classical_bits_sent": 2,
+      "conditional_corrections": 2,
+      "circuit_ops": {
+        "h": 2,
+        "cx": 2,
+        "measure": 2,
+        "if_else": 2
+      },
+      "depth": 6,
+      "logical_operations_on_the_data": 0
+    },
+    "correction": "QEXP-001 counted the deferred-measurement equivalent (3 CX, 2 H, 1 CZ, no measurements); this is the real protocol."
+  }
+}
