@@ -19,6 +19,8 @@ Environment
   VIREAX_KEY     bearer token added to VIREÁX requests (optional)
   BIND / PORT    listen address and port               (default 0.0.0.0 / 8080)
   DATA_DIR       where console.json and usage.json live (default: this folder)
+  ROUTER_URL     MKONE router (default http://127.0.0.1:8700)
+  ROUTER_TOKEN   bearer token for provider-model routing
   ORCH_URL       civ-intelligence-layer orchestration service, e.g. http://127.0.0.1:8710
   ORCH_TOKEN     its bearer token. Model "vireax-reason" runs there, through the MKONE router
   ADMIN_TOKEN    console token; if unset one is generated on first start,
@@ -29,8 +31,8 @@ Every chat, settings change and reset needs the console token
 /usage and /budget endpoints). Enter it once in the app under Settings.
 
 Endpoints
-  GET  /config                     settings, masked keys, prices, live spend
-  POST /config                     change settings / keys / budgets / prices
+  GET  /config                     settings, legacy-key indicators, prices, live spend
+  POST /config                     change settings / budgets / prices; remove legacy keys only
   POST /providers/<name>/test      explains that provider keys are checked in the router (ADR-001)
   GET  /usage                      token + cost ledger
   POST /usage/ingest               record calls VIREÁX/GIR made elsewhere
@@ -1159,8 +1161,9 @@ class Handler(BaseHTTPRequestHandler):
         stream = bool(req.get("stream"))
         if not ROUTER.configured:
             msg = (f"{NAMES[provider]} chats go through the MKONE router (civ-intelligence-layer), and the Console "
-                   "isn't connected to it. Start the router and set ROUTER_TOKEN, or turn off "
-                   "\"Send provider chats through the MKONE router\" under Settings → Providers.")
+                   "is not connected to it. Start civ-intelligence-layer and configure ROUTER_URL and "
+                   "ROUTER_TOKEN in the VIREÁX server environment. Provider credentials must be "
+                   "configured in the router secret store.")
             if stream:
                 self._sse_open({})
                 return self._sse_end({"error": msg})
