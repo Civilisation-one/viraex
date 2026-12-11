@@ -7,7 +7,7 @@ It runs on the machine that hosts VIREÁX and is reached from the phone over Tai
 ## What it does
 
 - **Chat with VIREÁX** with streaming replies, a context-window gauge that drops the oldest turns automatically, and conversations saved on the phone.
-- **Talk to a provider's models.** Anthropic, OpenAI, Google Gemini, Mistral, xAI and DeepSeek. By default these chats go through the MKONE router ([civ-intelligence-layer](https://github.com/Civilisation-one/civ-intelligence-layer)) with the chosen model as a route hint, so the router's policy, budgets and receipts apply. Turning off **Send provider chats through the MKONE router** under Settings → Providers sends them straight to the provider with the key saved here. Model `vireax` goes to VIREÁX.
+- **Talk to a provider's models.** Anthropic, OpenAI, Google Gemini, Mistral, xAI and DeepSeek. These chats always go through the MKONE router ([civ-intelligence-layer](https://github.com/Civilisation-one/civ-intelligence-layer)) with the chosen model as a route hint, so the router's policy, budgets and receipts apply. There is no direct-provider mode (ADR-001): provider API keys are set in the router, not in the Console. Model `vireax` goes to VIREÁX.
 - **Token counter** for all providers: input, output, cached tokens, requests and cost, read from each provider's own usage reports.
 - **Request cost calculator.** Tap the message box to see the estimated tokens and cost before sending, across 14 models.
 - **Persistent memory.** Items you approve are kept on the server and sent with every VIREÁX chat, so it remembers you across sessions and devices. Type `/remember …` in the chat box to save something, and view, edit or delete items under Settings → Reasoner. Direct provider chats never get it; switch it off for VIREÁX chats there too.
@@ -179,4 +179,4 @@ T1 (fidelity), T2 (critic accuracy), T3 (calibration) and T5 (scientific discrim
 
 ## Prices
 
-Default prices are USD per million tokens, checked on 15 October 2026. The Anthropic prices come from Anthropic's pricing page; the others come from price trackers. Edit them in the app (tap the cost line → **Edit prices**). Check the provider model IDs with **Test key**, which lists each provider's real model names.
+Default prices are USD per million tokens, checked on 15 October 2026. The Anthropic prices come from Anthropic's pricing page; the others come from price trackers. Edit them in the app (tap the cost line → **Edit prices**). Provider model IDs are checked in the router's registry; the Console no longer contacts providers.

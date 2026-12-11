@@ -4,8 +4,8 @@
 Serves the phone chat app and acts as a small AI gateway:
   * chats with model "vireax" (or any model no provider claims) go to VIREÁX
   * chats with a provider's model go through the MKONE router (civ-intelligence-layer) with that
-    model as a route hint; with "router_only" switched off they go straight to the provider,
-    using the API key stored here (Anthropic, OpenAI, Google Gemini, Mistral, xAI, DeepSeek)
+    model as a route hint. There is no direct-provider path (ADR-001): provider API keys live in
+    the router, not here
   * every response is metered into a token + cost ledger
   * budgets (per provider and overall, daily and monthly) and a per-request
     cap are enforced before a request is sent; a stop switch pauses everything
@@ -31,7 +31,7 @@ Every chat, settings change and reset needs the console token
 Endpoints
   GET  /config                     settings, masked keys, prices, live spend
   POST /config                     change settings / keys / budgets / prices
-  POST /providers/<name>/test      check a provider key (lists models, no tokens spent)
+  POST /providers/<name>/test      explains that provider keys are checked in the router (ADR-001)
   GET  /usage                      token + cost ledger
   POST /usage/ingest               record calls VIREÁX/GIR made elsewhere
   POST /usage/reset                zero the ledger
@@ -108,7 +108,6 @@ PROVIDER_API = {   # default endpoints; each can be overridden in settings
     "xai": "https://api.x.ai/v1",
     "deepseek": "https://api.deepseek.com/v1",
 }
-USAGE_IN_STREAM = {"openai", "google", "xai", "deepseek"}   # accept stream_options.include_usage
 
 DEFAULT_PRICES = [  # USD per million tokens, checked 15 Oct 2026
     {"id": "claude-opus-5-5", "p": "anthropic", "name": "Claude Opus 5.5", "in": 4, "out": 20},
@@ -182,8 +181,11 @@ class Config:
         d.setdefault("global", {})
         g = d["global"]
         for k, v in {"paused": False, "daily_limit": None, "monthly_limit": None,
-                     "request_limit": None, "max_output": 4096, "router_only": True}.items():
+                     "request_limit": None, "max_output": 4096}.items():
             g.setdefault(k, v)
+        # ADR-001: provider chats always go through the MKONE router. An older console.json
+        # that switched this off is corrected here; the switch can no longer be turned off.
+        g["router_only"] = True
         d.setdefault("providers", {})
         for p in PROVIDERS:
             row = d["providers"].setdefault(p, {})
@@ -230,7 +232,11 @@ class Config:
         with self.lock:
             g = self.data["global"]
             for k, v in (patch.get("global") or {}).items():
-                if k in ("paused", "router_only"):
+                if k == "router_only":
+                    if not bool(v):
+                        raise ValueError("direct provider calls are disabled (ADR-001): provider chats always "
+                                         "go through the MKONE router")
+                elif k == "paused":
                     g[k] = bool(v)
                 elif k in ("daily_limit", "monthly_limit", "request_limit"):
                     g[k] = limit(v)
@@ -242,7 +248,11 @@ class Config:
                 row = self.data["providers"][p]
                 for k, v in changes.items():
                     if k == "key":
-                        row["key"] = str(v or "").strip()
+                        # Removing a key stored by an older console is allowed; storing a new one is not.
+                        if str(v or "").strip():
+                            raise ValueError("provider API keys belong in the MKONE router (ADR-001), not the "
+                                             "Console; set them as router secrets")
+                        row["key"] = ""
                     elif k == "enabled":
                         row["enabled"] = bool(v)
                     elif k == "base":
@@ -505,60 +515,13 @@ class Meter:
 
 
 # ---------------------------------------------------------------- provider calls
-def to_anthropic(req, max_out):
-    system = "\n\n".join(m["content"] for m in req.get("messages", []) if m.get("role") == "system")
-    msgs = []
-    for m in req.get("messages", []):
-        if m.get("role") not in ("user", "assistant"):
-            continue
-        if msgs and msgs[-1]["role"] == m["role"]:
-            msgs[-1]["content"] += "\n\n" + m["content"]
-        else:
-            msgs.append({"role": m["role"], "content": m["content"]})
-    body = {"model": req["model"], "messages": msgs, "max_tokens": max_out, "stream": bool(req.get("stream"))}
-    if system:
-        body["system"] = system
-    if req.get("temperature") is not None:
-        body["temperature"] = req["temperature"]
-    return body
-
-
-def provider_request(provider, req, max_out):
-    row = CONFIG.provider(provider)
-    base, key = row["base"].rstrip("/"), row["key"]
-    if provider == "anthropic":
-        body = to_anthropic(req, max_out)
-        headers = {"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"}
-        return base + "/messages", body, headers
-    body = {k: v for k, v in req.items() if v is not None}
-    body.setdefault("max_tokens", max_out)
-    if body.get("stream") and provider in USAGE_IN_STREAM:
-        body.setdefault("stream_options", {"include_usage": True})
-    headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
-    return base + "/chat/completions", body, headers
-
-
 def test_provider(provider):
-    row = CONFIG.provider(provider)
-    if not row or not row["key"]:
-        return {"ok": False, "message": "No key saved for this provider."}
-    base = row["base"].rstrip("/")
-    if provider == "anthropic":
-        url, headers = base + "/models", {"x-api-key": row["key"], "anthropic-version": "2023-06-01"}
-    else:
-        url, headers = base + "/models", {"Authorization": "Bearer " + row["key"]}
-    t0 = time.time()
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
-            data = json.loads(r.read() or b"{}")
-        ids = [m.get("id") or m.get("name") for m in (data.get("data") or data.get("models") or [])]
-        return {"ok": True, "message": f"Key works · {len(ids)} models · {int((time.time() - t0) * 1000)} ms",
-                "models": [i for i in ids if i][:60]}
-    except urllib.error.HTTPError as e:
-        hint = {401: "key rejected", 403: "key lacks permission", 429: "rate limited"}.get(e.code, e.reason)
-        return {"ok": False, "message": f"HTTP {e.code}: {hint}"}
-    except Exception as e:
-        return {"ok": False, "message": f"Couldn't reach {base}: {e}"}
+    """ADR-001: the Console never contacts a provider. Keys are held and checked by the router."""
+    if provider not in PROVIDERS:
+        return {"ok": False, "message": f"Unknown provider {provider}."}
+    return {"ok": False, "message": "Provider keys live in the MKONE router (civ-intelligence-layer), "
+                                    "not the Console. Check them there; the Console makes no direct "
+                                    "provider calls."}
 
 
 # ---------------------------------------------------------------- reasoning (via civ-intelligence-layer)
@@ -955,107 +918,27 @@ class Handler(BaseHTTPRequestHandler):
         if model.lower() == fast.MODEL_ID:
             return self._fast(req)
         provider = provider_for(None, model)
-        row = CONFIG.provider(provider) if provider != "other" else None
-        direct = bool(row and row["key"])
         max_out = int(req.get("max_tokens") or CONFIG.data["global"]["max_output"])
 
         est_cost = CONFIG.cost(provider, model, estimate_tokens(req), max_out) if provider != "other" else 0.0
         reason = budget_block(provider, est_cost)
         if reason:
             return self._json(429, {"error": reason})
-        if provider != "other" and CONFIG.data["global"].get("router_only", True):
-            # Civilisation.One rule: provider calls go through the MKONE router, not straight to the provider.
+        if provider != "other":
+            # ADR-001: provider calls go through the MKONE router, never straight to the provider.
             return self._routed_provider(req, provider, model, est_cost, max_out)
-        if not direct:   # VIREÁX, or a provider model with no key stored here
-            n = 0
-            if REASON_STORE.settings().get("memory_in_chat", True) and isinstance(req.get("messages"), list):
-                req, n = reasoner.with_memory(req, REASON_STORE.approved_memory())
-                body = json.dumps(req, ensure_ascii=False).encode()
-            if upstream_is_ollama():
-                st = REASON_STORE.settings()
-                roots = tool_roots() if st.get("tools_enabled", True) else []
-                if roots:
-                    return self._ollama_agent(req, roots, {"X-VX-Memory": str(n)})
-                return self._ollama_chat(req, {"X-VX-Memory": str(n)})
-            return self._proxy_upstream("POST", body, req, {"X-VX-Memory": str(n)})
-
-        url, out_body, headers = provider_request(provider, req, max_out)
-        meter = Meter(req, provider)
-        r = urllib.request.Request(url, data=json.dumps(out_body).encode(), headers=headers, method="POST")
-        try:
-            resp = urllib.request.urlopen(r, timeout=300)
-        except urllib.error.HTTPError as e:
-            detail = e.read()[:600].decode("utf-8", "replace")
-            try:
-                j = json.loads(detail)
-                detail = (j.get("error") or {}).get("message") if isinstance(j.get("error"), dict) else j.get("error") or detail
-            except Exception:
-                pass
-            return self._json(e.code, {"error": f"{NAMES[provider]} returned HTTP {e.code}: {detail}"})
-        except Exception as e:
-            return self._json(502, {"error": f"Couldn't reach {NAMES[provider]}: {e}"})
-
-        ctype = resp.headers.get("Content-Type", "")
-        try:
-            if "event-stream" in ctype:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.send_header("Cache-Control", "no-cache")
-                self.send_header("X-Accel-Buffering", "no")
-                self.send_header("X-Provider", provider)
-                self.end_headers()
-                for line in resp:
-                    s = line.decode("utf-8", "replace").strip()
-                    if not s.startswith("data:"):
-                        if provider != "anthropic":
-                            self.wfile.write(line)
-                            self.wfile.flush()
-                        continue
-                    payload = s[5:].strip()
-                    obj = None
-                    if payload.startswith("{"):
-                        try:
-                            obj = json.loads(payload)
-                            meter.feed(obj)
-                        except Exception:
-                            obj = None
-                    if provider == "anthropic":
-                        if obj and obj.get("type") == "content_block_delta":
-                            txt = (obj.get("delta") or {}).get("text")
-                            if txt:
-                                chunk = {"choices": [{"delta": {"content": txt}}]}
-                                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
-                                self.wfile.flush()
-                        elif obj and obj.get("type") == "error":
-                            msg = (obj.get("error") or {}).get("message", "stream error")
-                            self.wfile.write(f"data: {json.dumps({'error': msg})}\n\n".encode())
-                    else:
-                        self.wfile.write(line)
-                        self.wfile.flush()
-                if provider == "anthropic":
-                    self.wfile.write(b"data: [DONE]\n\n")
-                    self.wfile.flush()
-            else:
-                data = resp.read()
-                try:
-                    obj = json.loads(data)
-                    meter.feed(obj)
-                except Exception:
-                    obj = None
-                if provider == "anthropic" and isinstance(obj, dict):
-                    obj = {"model": obj.get("model"), "provider": provider,
-                           "choices": [{"message": {"role": "assistant", "content": text_of(obj)}}],
-                           "usage": obj.get("usage")}
-                    data = json.dumps(obj).encode()
-                self._send(200, data, "application/json", {"X-Provider": provider})
-        except (BrokenPipeError, ConnectionResetError):
-            pass
-        finally:
-            resp.close()
-            try:
-                meter.commit()
-            except Exception as e:
-                sys.stderr.write(f"usage ledger error: {e}\n")
+        # VIREÁX itself (any model no provider claims)
+        n = 0
+        if REASON_STORE.settings().get("memory_in_chat", True) and isinstance(req.get("messages"), list):
+            req, n = reasoner.with_memory(req, REASON_STORE.approved_memory())
+            body = json.dumps(req, ensure_ascii=False).encode()
+        if upstream_is_ollama():
+            st = REASON_STORE.settings()
+            roots = tool_roots() if st.get("tools_enabled", True) else []
+            if roots:
+                return self._ollama_agent(req, roots, {"X-VX-Memory": str(n)})
+            return self._ollama_chat(req, {"X-VX-Memory": str(n)})
+        return self._proxy_upstream("POST", body, req, {"X-VX-Memory": str(n)})
 
     def _reason(self, req):
         """Forward to the orchestration service; every model call there goes through the router."""
