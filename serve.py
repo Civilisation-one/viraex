@@ -1161,8 +1161,9 @@ class Handler(BaseHTTPRequestHandler):
         stream = bool(req.get("stream"))
         if not ROUTER.configured:
             msg = (f"{NAMES[provider]} chats go through the MKONE router (civ-intelligence-layer), and the Console "
-                   "isn't connected to it. Start the router and set ROUTER_TOKEN, or turn off "
-                   "\"Send provider chats through the MKONE router\" under Settings → Providers.")
+                   "is not connected to it. Start civ-intelligence-layer and configure ROUTER_URL and "
+                   "ROUTER_TOKEN in the VIREÁX server environment. Provider credentials must be "
+                   "configured in the router secret store.")
             if stream:
                 self._sse_open({})
                 return self._sse_end({"error": msg})
