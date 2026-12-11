@@ -1,0 +1,105 @@
+{
+  "manifest_schema": "c1.qusl.qexp.manifest.v1",
+  "generated_at": "2026-12-11T05:41:18+00:00",
+  "experiments": [
+    "QUSL-QEXP-001 (E1-E6)",
+    "QUSL-QEXP-002 (E7, with stage-2 E5/E6 corrections)"
+  ],
+  "repository": "unavailable: files exist only in a Claude workspace and have not been committed",
+  "commit": "unavailable: not committed",
+  "files": {
+    "teleport_tags.py": {
+      "sha256": "a9703255cc10d86eec5461cb5e1ec7052e0c4cc0b50050739b403d8af4f48d56",
+      "bytes": 10378,
+      "modified_utc": "2026-12-11T03:48:52+00:00"
+    },
+    "teleport_tags_results.json": {
+      "sha256": "fad9f5c62d4edc062b274f59b36b16343b75f54f8fe2b84bf3e3c751d3080dc5",
+      "bytes": 3039,
+      "modified_utc": "2026-12-11T03:48:57+00:00"
+    },
+    "e7_correlation_compute.py": {
+      "sha256": "47f904f041fabd9b7a2b8712d1c934f7014207555cfc5698e46b3fbde7c88598",
+      "bytes": 13091,
+      "modified_utc": "2026-12-11T04:29:08+00:00"
+    },
+    "e7_results.json": {
+      "sha256": "ad063f2002caf1cce7336e623018e63ee90ed2b0ecc8c11cd8107e703378700e",
+      "bytes": 9231,
+      "modified_utc": "2026-12-11T04:29:30+00:00"
+    },
+    "requirements-lock.txt": {
+      "sha256": "809e96e8c22a4a6e18f4ce8821457e5dc00954968f072045e0712adf2d51b179",
+      "bytes": 3273,
+      "modified_utc": "2026-12-11T05:41:17+00:00"
+    }
+  },
+  "environment": {
+    "python": "3.13.18",
+    "implementation": "CPython",
+    "os": "Linux-6.18.44-fc-v1523-x86_64-with-glibc2.39",
+    "machine": "x86_64",
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cpu_count": 2,
+    "packages": {
+      "qiskit": "2.6.3",
+      "qiskit-aer": "0.18.4",
+      "numpy": "2.5.3",
+      "scipy": "1.18.1",
+      "rustworkx": "0.18.1"
+    },
+    "lockfile": "requirements-lock.txt (pip freeze of the whole workspace interpreter, not a minimal lock)"
+  },
+  "configuration": {
+    "teleport_tags.py": {
+      "rng": "numpy default_rng(20261211) for Haar-random states",
+      "simulator": "AerSimulator() default method; transpile() with default optimization level",
+      "seeds": {
+        "E1 dynamic circuits": 7,
+        "E5 superdense coding": 3
+      },
+      "shots": {
+        "E1 dynamic circuits": 8000,
+        "E5 superdense coding": 1000
+      },
+      "exact_methods": "E1-E4 use qiskit.quantum_info DensityMatrix with deferred measurement (no shots, no noise)",
+      "noise_model": "none"
+    },
+    "e7_correlation_compute.py": {
+      "rng": "numpy default_rng(2026) for hidden strings",
+      "seeds": [
+        11,
+        23,
+        37
+      ],
+      "shots": 4000,
+      "transpile": "optimization_level=0, seed_transpiler = run seed",
+      "simulator": "AerSimulator (shot-based); AerSimulator(method='density_matrix') for the Task 2 noise sweep",
+      "noise_levels_p": [
+        0.0,
+        0.002,
+        0.005,
+        0.01,
+        0.02,
+        0.05
+      ],
+      "noise_model": "depolarizing p on cx/cz; p/10 on h,x,z,sdg,s,ry,rz; symmetric readout error p",
+      "task2_noise_sweep_seed": 11
+    }
+  },
+  "reproduction": {
+    "command": "python3 teleport_tags.py && python3 e7_correlation_compute.py",
+    "check_performed": "Both scripts re-run from copies in a clean directory on 2026-12-11; both result files reproduced byte-for-byte (same SHA-256)",
+    "runtime_seconds_observed": {
+      "teleport_tags.py": 4.8,
+      "e7_correlation_compute.py": 21.9
+    }
+  },
+  "deviations_and_notes": [
+    "E5 first run (teleport_tags.py) used non-orthogonal spiral ensembles; the 1-bit orthogonal result and the 4/6-state ensembles come from e7_correlation_compute.py (stage2_E5_corrected).",
+    "E6 first run counted the deferred-measurement circuit; the corrected dynamic-circuit count is stage2_E6_corrected in e7_results.json.",
+    "E1-E4 and the Task 2 noise sweep use deferred measurement (coherent controls), which is equivalent to measurement plus classical control for ideal circuits but has different gate counts under noise.",
+    "teleport_tags.py was edited once before its recorded run (superdense-coding decode check and a comment); no earlier result file was kept.",
+    "Results are simulator outputs only; no hardware runs."
+  ]
+}
