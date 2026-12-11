@@ -655,9 +655,9 @@ button { cursor: pointer; }
             <small>Relative paths go through this server. OpenAI-style chat API expected.</small>
           </div>
           <div class="field">
-            <label for="sKey">VIREÁX key (optional)</label>
+            <label for="sKey">Upstream bearer token (optional)</label>
             <input id="sKey" type="password" autocomplete="off">
-            <small>Stored on this phone. Leave empty if the server adds it.</small>
+            <small>For a custom OpenAI-compatible upstream only; not a provider API key or the console token. Stored in this browser. Prefer the server-side VIREAX_KEY setting and leave this blank when it is configured.</small>
           </div>
         </div>
       </details>
@@ -674,7 +674,7 @@ button { cursor: pointer; }
     <div class="tab" id="tab-providers" role="tabpanel" hidden>
       <div class="toggle"><span>Send provider chats through the MKONE router</span><label class="switch"><input type="checkbox" id="gRouter" checked disabled aria-label="Send provider chats through the MKONE router"><span></span></label></div>
       <p class="hint" id="gRouterHint">Always on (ADR-001): chats with a provider's model go to civ-intelligence-layer with that model as a route hint, so policy, budgets and receipts apply. Provider API keys belong in the router, not here; the Console makes no direct provider calls.</p>
-      <p class="test-out" style="margin:0">Keys are stored on the console server (notyour), never on this phone. Only the last four characters are shown.</p>
+      <p class="test-out" style="margin:0">Provider credentials are managed only by the MKONE router. This console cannot add provider keys. Use the router secret store for credential setup, rotation and revocation. The controls below manage console-side availability and spend limits only.</p>
       <div id="provCards" style="display:grid;gap:12px"></div>
     </div>
 
@@ -1366,8 +1366,8 @@ button { cursor: pointer; }
   }
   function provTag(row) {
     if (!row.enabled) return `<span class="tag bad">Off</span>`;
-    if (!row.has_key) return `<span class="tag">No key</span>`;
-    return `<span class="tag ok">Key ${esc(row.key_hint)}</span>`;
+    if (row.has_key) return `<span class="tag bad">Legacy key in console</span>`;
+    return `<span class="tag ok">Router-managed</span>`;
   }
 
   // providers tab
@@ -1385,25 +1385,20 @@ button { cursor: pointer; }
           <label class="switch"><input type="checkbox" data-act="enabled" ${row.enabled ? "checked" : ""} aria-label="Use ${esc(name)}"><span></span></label>
         </div>
         <div data-meters>${meterHTML("Today", spendOf("today", p), row.daily_limit, "")}${meterHTML("Month", spendOf("month", p), row.monthly_limit, "")}</div>
-        <div class="field">
-          <label for="k-${p}">API key</label>
-          <input id="k-${p}" data-k="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${row.has_key ? "Paste to replace " + esc(row.key_hint) : "Paste key"}">
-        </div>
+        <p class="hint">Provider API keys cannot be entered here. They are resolved by the MKONE router under its server-side policy.</p>
         <div class="row2">
           <div class="field"><label for="d-${p}">Daily limit</label><div class="dollar"><input id="d-${p}" data-k="daily_limit" type="number" inputmode="decimal" min="0" step="0.5" placeholder="none" value="${row.daily_limit ?? ""}"></div></div>
           <div class="field"><label for="m-${p}">Monthly limit</label><div class="dollar"><input id="m-${p}" data-k="monthly_limit" type="number" inputmode="decimal" min="0" step="5" placeholder="none" value="${row.monthly_limit ?? ""}"></div></div>
         </div>
-        <details><summary>Endpoint · ${esc(row.base === row.default_base ? "default" : "custom")}</summary>
-          <div class="field"><label for="b-${p}">Base URL</label><input id="b-${p}" data-k="base" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(row.base)}"></div>
-        </details>
+        <p class="hint">Provider endpoint selection is controlled by the MKONE router; this console does not override router endpoints.</p>
         <div class="test-out" data-out></div>
         <div class="sheet-actions">
-          <button class="btn" type="button" data-act="test">Test key</button>
-          ${row.has_key ? `<button class="btn danger" type="button" data-act="remove">Remove key</button>` : ""}
-          <button class="btn primary" type="button" data-act="save">Save</button>
+          <button class="btn" type="button" data-act="test">Check router status</button>
+          ${row.has_key ? `<button class="btn danger" type="button" data-act="remove">Remove legacy key</button>` : ""}
+          <button class="btn primary" type="button" data-act="save">Save limits</button>
         </div>
         <div class="confirm-row" data-confirm hidden>
-          <span>Delete the ${esc(name)} key from the server?</span>
+          <span>Remove the obsolete local ${esc(name)} key from this console?</span>
           <button class="btn danger" type="button" data-act="remove-yes">Delete</button>
           <button class="btn" type="button" data-act="remove-no">Keep</button>
         </div>
@@ -1440,16 +1435,15 @@ button { cursor: pointer; }
       if (act === "remove-yes") patch.key = "";
       if (act === "save") {
         card.querySelectorAll("input[data-k]").forEach((i) => {
-          if (i.dataset.k === "key") { if (i.value.trim()) patch.key = i.value.trim(); }
-          else patch[i.dataset.k] = i.value === "" ? null : i.value;
+          patch[i.dataset.k] = i.value === "" ? null : i.value;
         });
       }
       out.textContent = "Saving…";
       server = Object.assign(await api("/config", { method: "POST", body: { providers: { [p]: patch } } }), {});
       renderProviders(); onServer();
-      flash(act === "remove-yes" ? "Key deleted" : "Saved");
+      flash(act === "remove-yes" ? "Legacy key removed" : "Spend limits saved");
       const fresh = document.querySelector(`.pcard[data-p="${p}"] [data-out]`);
-      if (fresh) fresh.textContent = act === "remove-yes" ? "Key deleted." : patch.key ? "Key saved. Tap Test key to check it." : "Saved.";
+      if (fresh) fresh.textContent = act === "remove-yes" ? "Obsolete console key removed." : "Spend limits saved.";
     } catch (err) { out.textContent = err.message; }
   });
   $("provCards").addEventListener("change", async (e) => {
