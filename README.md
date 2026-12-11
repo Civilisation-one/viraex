@@ -1,6 +1,6 @@
 # VIREÁX Console
 
-A phone chat app for talking to VIREÁX, plus a small AI gateway that holds provider API keys, meters every token and enforces spending limits live.
+A phone chat app for talking to VIREÁX, plus a small AI gateway that routes provider-model requests through the MKONE router, meters usage and enforces spending limits. Provider API keys are not stored in this Console.
 
 It runs on the machine that hosts VIREÁX and is reached from the phone over Tailscale. Python 3 standard library only, no dependencies.
 
@@ -25,7 +25,7 @@ cd VIREAX
 VIREAX_URL=http://127.0.0.1:8000 python3 serve.py
 ```
 
-On first start the server prints a **console token**. On the phone, open `http://notyour:8080` (your machine's Tailscale name), go to **Settings → Chat**, enter the token, then add provider keys under **Settings → Providers**. In Chrome, use ⋮ → **Add to Home screen** to open it like an app.
+On first start the server prints a **console token**. On the phone, open `http://notyour:8080` (your machine's Tailscale name), go to **Settings → Chat**, enter the token, **Settings → Providers** controls provider availability and spend limits; provider credentials must be configured in the MKONE router secret store. In Chrome, use ⋮ → **Add to Home screen** to open it like an app.
 
 ### Windows
 
@@ -54,14 +54,15 @@ To keep it running, use the systemd unit in [`deploy/vireax-console.service`](de
 | `OLLAMA_THINK` | `false` | Let reasoning models (qwen3 and others) think silently before answering. Off is much faster |
 | `OLLAMA_KEEP_ALIVE` | `60m` | How long Ollama keeps the model loaded after a message. The model is also preloaded at start-up |
 | `OLLAMA_NUM_CTX` | model's own | Context size Ollama allocates. Lower it (e.g. `8192`) if `ollama ps` shows the model partly on CPU |
-| `ROUTER_URL` / `ROUTER_TOKEN` | `http://127.0.0.1:8700` / none | MKONE router for `vireax-fast`. `start.ps1` reads the token from civ-intelligence-layer's `tokens.json` |
+| `ROUTER_URL` / `ROUTER_TOKEN` | `http://127.0.0.1:8700` / none | MKONE router for all provider-model chats and `vireax-fast`. `start.ps1` reads the token from civ-intelligence-layer's `tokens.json` |
 | `ADMIN_TOKEN` | generated | Console token. If unset, one is generated and saved in `console.json` |
 | `AUDIT_FILE` | `DATA_DIR/audit.jsonl` | Nexus audit log |
 | `AUDIT_CHECKPOINT` | next to the audit log | Audit head checkpoint. Put it on separate storage so a truncated log is detected |
 
 ## Security
 
-- Provider keys live only in `console.json` on the server, written with `0600` permissions. The app shows the last four characters and never receives the full key.
+- Provider API keys live in the MKONE router's server-side secret store. The VIREÁX Console does not accept new provider keys and does not make direct provider calls.
+- Older provider keys may remain in a legacy `console.json`; they are not used for routed provider calls and can be removed from the Console's Providers tab.
 - `console.json`, `usage.json`, `reasoner.json`, `research.json` and the audit log are in `.gitignore`. Don't commit them.
 - Chats, key changes, budget changes, ingest and reset all need the console token (`X-Console-Token` header).
 
@@ -73,8 +74,8 @@ To keep it running, use the systemd unit in [`deploy/vireax-console.service`](de
 | `POST /usage/ingest` | Record calls made elsewhere: `{"provider","model","input_tokens","output_tokens"}` or a list of them. Send `Authorization: Bearer <console token>` |
 | `GET /usage` | Token and cost ledger |
 | `GET /config` | Settings, masked keys, prices and live spend |
-| `POST /config` | Change settings, keys, budgets or prices (token required) |
-| `POST /providers/<name>/test` | Check a key by listing models; no tokens are spent |
+| `POST /config` | Change settings, spend limits or prices; remove legacy local keys only (token required). New provider keys are rejected. |
+| `POST /providers/<name>/test` | Explain that provider credentials are managed and checked by the MKONE router; this Console does not test provider keys |
 | `/api/*` | Chat gateway, OpenAI-style request body |
 
 ## Reasoning protocol
