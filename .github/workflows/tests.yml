@@ -14,9 +14,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Require read-only contract repository token
+        env:
+          CIV_IL_READ_TOKEN: ${{ secrets.CIV_IL_READ_TOKEN }}
+        run: |
+          if [ -z "$CIV_IL_READ_TOKEN" ]; then
+            echo "::error::Configure the CIV_IL_READ_TOKEN Actions secret with read-only Contents access to Civilisation-one/civ-intelligence-layer."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          repository: Civilisation-one/civ-intelligence-layer
+          ref: 7b0a88a9c0cb202e3732a5c8599a5cf4bbb7f981
+          path: civ-intelligence-layer
+          token: ${{ secrets.CIV_IL_READ_TOKEN }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      # The Console is standard-library only. Four tests that need a civ-intelligence-layer
-      # checkout (CIV_IL_DIR) and Node skip here.
-      - run: python -m unittest discover -s tests -v
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: Run unit and cross-language contract tests
+        env:
+          CIV_IL_DIR: ${{ github.workspace }}/civ-intelligence-layer
+        run: python -m unittest discover -s tests -v
