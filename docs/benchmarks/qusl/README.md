@@ -18,4 +18,4 @@ This directory separates recorded research results from operational acceptance t
 - `manifests/approved-benchmarks.json`: machine-readable evidence status.
 
 ## Important limits
-The Qiskit Aer results are simulator evidence, not physical hardware evidence. The previous run is recorded, not independently reproduced by this commit. No benchmark result authorises a production allocation or execution. E8-05 numeric thresholds and E8-08 outcome criteria are not supplied here and must not be invented.
+The original Qiskit Aer source, results, manifest and lockfile are present in `docs/specs/evidence/qusl-qexp/` on the merged v0.5 baseline. Its manifest records clean-copy reruns and byte-for-byte result reproduction on 11 December 2026. PR #20 documents that provenance but does not rerun the experiments. These remain simulator results, not physical hardware evidence. No benchmark result authorises a production allocation or execution. E8-05 numeric thresholds and E8-08 outcome criteria are not supplied here and must not be invented.
