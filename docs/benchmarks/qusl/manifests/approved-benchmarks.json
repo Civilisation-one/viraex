@@ -1,0 +1,112 @@
+{
+  "manifest_id": "C1-QUSL-BENCHMARK-EVIDENCE-001",
+  "manifest_version": "0.2-draft",
+  "status": "documentation_review",
+  "baseline_spec": "C1-QUSL-VIREAX-E8-001_v0.6-draft",
+  "recorded_research": [
+    {
+      "id": "QUSL-QEXP-001",
+      "cases": ["E1", "E2", "E3", "E4", "E5", "E6"],
+      "platform": "Qiskit Aer",
+      "recorded_date": "2026-12-11",
+      "seed": 20261211,
+      "haar_state_count": 200,
+      "shots_per_basis": 8000,
+      "tag_angles_degrees": [90, 60, 30],
+      "evidence_status": "recorded_not_independently_reproduced",
+      "recorded_results": {
+        "E1": {
+          "minimum_fidelity": 1.0,
+          "mean_fidelity": 1.0,
+          "maximum_bloch_coordinate_errors": [0.008, 0.005, 0.006]
+        },
+        "E2": {
+          "mean_receiver_state_fidelity": 0.5,
+          "maximum_trace_distance_from_I_over_2": 3.33e-16
+        },
+        "E3": {
+          "coherent_tag_fidelity_by_angle_90_60_30": [1.0, 1.0, 1.0],
+          "coherence_by_angle_90_60_30": [0.5, 0.433, 0.25]
+        },
+        "E4": {
+          "read_first_fidelity_by_angle_90_60_30": [0.5, 0.625, 0.875],
+          "coherence_by_angle_90_60_30": [0.0, 0.0, 0.0],
+          "purity_by_angle_90_60_30": [0.5, 0.625, 0.875]
+        },
+        "E5": {
+          "historical_holevo_values_bits_for_2_4_8_16_64_labels": [0.9277, 0.9894, 1.0, 1.0, 1.0],
+          "approved_orthogonal_tag_capacity_bits": 1.0,
+          "superdense_coding_reported_output": "4/4",
+          "reported_bits_per_qubit": 2.0,
+          "pre_shared_bell_pairs_per_two_bits": 1
+        },
+        "E6": {
+          "historical_deferred_ledger": {
+            "bell_pairs": 1,
+            "classical_bits": 2,
+            "CX": 3,
+            "H": 2,
+            "CZ": 1,
+            "logical_data_operations": 0
+          },
+          "approved_corrected_circuit": {
+            "H": 2,
+            "CX": 2,
+            "measurements": 2,
+            "classically_controlled_gates": 2,
+            "depth": 6,
+            "logical_data_operations": 0
+          }
+        }
+      },
+      "corrections": {
+        "E5": "Orthogonal tag capacity is exactly 1 bit for 2, 4 or 6 orthogonal tag values; Holevo is an upper bound, not recovered information.",
+        "E6": "Use the real teleportation circuit: 2 H, 2 CX, 2 measurements, 2 classically controlled gates, depth 6, zero data operations."
+      },
+      "hardware_validation": "not_claimed"
+    },
+    {
+      "id": "QUSL-QEXP-002",
+      "cases": ["E7"],
+      "platform": "Qiskit Aer",
+      "recorded_date": "2026-12-11",
+      "evidence_status": "recorded_not_independently_reproduced",
+      "bv_n": [4, 6, 8],
+      "bv_results": {
+        "classical_baseline_A": "100% success; n queries",
+        "quantum_no_tag_B": "100% success; 1 query",
+        "coherent_tag_C": "reported chance 0.4-6%",
+        "disentangled_tag": "100% success; 1 query; 2n additional gates",
+        "noise_1_percent_B_vs_tag": [0.92, 0.87],
+        "noise_5_percent_B_vs_tag": [0.64, 0.50]
+      },
+      "distributed_cnot": {
+        "measured_classical_link_A_D_fidelity": 0.5,
+        "local_coherent_link_B_C_fidelity": 1.0,
+        "noise_5_percent_coherent_C": 0.82,
+        "noise_5_percent_local_B": 0.96
+      },
+      "recorded_conclusion": "No tag-reasoning advantage established; coherence is a networking resource in the tested distributed operation."
+    }
+  ],
+  "proposed_benchmarks": [
+    {
+      "id": "E8-04",
+      "status": "proposed_pending_explicit_approval",
+      "problem_families": ["synthetic_weighted_assignment", "small_capacitated_routing"],
+      "comparators": ["OR-Tools", "classical_heuristic", "simulated_annealing", "quantum_inspired", "QAOA_p1", "QAOA_p2", "QAOA_p3", "hybrid"],
+      "execution_status": "not_run",
+      "production_write_path": false
+    }
+  ],
+  "operational_gates": [
+    {"id":"E8-01","status":"not_run"},
+    {"id":"E8-02","status":"not_run"},
+    {"id":"E8-03","status":"not_run"},
+    {"id":"E8-04","status":"proposed_pending_explicit_approval"},
+    {"id":"E8-05","status":"blocked_human_numeric_thresholds_and_labelled_set_required"},
+    {"id":"E8-06","status":"not_run"},
+    {"id":"E8-07","status":"not_run"},
+    {"id":"E8-08","status":"blocked_human_metric_and_minimum_practical_effect_required"}
+  ]
+}
