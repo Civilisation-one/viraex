@@ -6,12 +6,21 @@ The values below are recorded results supplied in the project record on 11 Decem
 
 ## QUSL-QEXP-001 — E1–E6
 
-### Shared run configuration
-- Simulator: Qiskit Aer.
-- Seed: `20261211`.
+### E1–E4 run configuration
+- Source: `teleport_tags.py`.
+- RNG: NumPy `default_rng(20261211)`.
+- Simulator: AerSimulator default method.
 - State set: 200 Haar-random input states.
-- Dynamic sampling: 8,000 shots per basis where specified.
+- E1 dynamic circuit: 8,000 shots per basis, simulator seed 7.
+- E1–E4 exact state calculations: `DensityMatrix` / `Statevector`, deferred measurement, no shots and no noise.
 - Tag-angle cases: 90°, 60° and 30°.
+
+### E7 run configuration
+- Source: `e7_correlation_compute.py`.
+- Qiskit Aer; seeds 11, 23 and 37; 4,000 shots.
+- BV hidden strings generated with NumPy `default_rng(2026)`.
+- Transpilation optimisation level 0; transpiler seed follows each run seed.
+- Noise sweep: p = 0, 0.002, 0.005, 0.01, 0.02 and 0.05; depolarising p on CX/CZ, p/10 on one-qubit gates and symmetric readout error p.
 
 ### Recorded outputs
 
@@ -26,7 +35,7 @@ The values below are recorded results supplied in the project record on 11 Decem
 
 ### Approved E5 correction
 
-The orthogonal tag capacity is exactly **1 bit**, including cases with 2, 4 or 6 orthogonal tag values. The Holevo quantity is an upper bound for the specified ensemble; it must not be reported as information actually recovered unless a receiver measurement and decoding experiment establish that result. Preserve the earlier numeric series as historical output, not as the corrected capacity claim.
+The corrected run reports a Holevo value of **1.0 bit** for each of three ensembles: 2 orthogonal states; 4 tetrahedral states; and 6 octahedral states. The 4-state and 6-state ensembles are symmetric but **not orthogonal**. The first run used non-orthogonal spiral ensembles and reported 0.9277/0.9894/1/1/1 bits for 2/4/8/16/64 labels. Keep those as historical outputs from a different ensemble construction. Holevo information is an upper bound on accessible classical information; do not describe it as the number of bits actually decoded. The separate superdense-coding test decoded 4/4 messages, reaching 2 bits per transmitted qubit using one pre-shared Bell pair per 2 bits.
 
 ### Approved E6 correction
 
@@ -43,18 +52,18 @@ This corrected circuit specification supersedes the earlier deferred gate ledger
 ## QUSL-QEXP-002 — E7
 
 ### Bernstein–Vazirani
-Recorded n values: 4, 6, 8.
+Recorded n values: 4, 6, 8; seeds 11/23/37; 4,000 shots.
 - Classical baseline A: 100% success, n queries.
 - Quantum no-tag baseline B: 100% success, one query.
-- Coherent-tag condition C: reported chance 0.4–6%.
+- C-kept success: 0.0612 (n=4), 0.0165 (n=6), 0.0045 (n=8), near chance levels 0.0625, 0.0156 and 0.0039. D (tag measured) is also at chance level.
 - Disentangled-tag condition: 100% success, one query, with 2n additional gates.
-- At 1% noise: B 92%, tag condition 87%.
-- At 5% noise: B 64%, tag condition 50%.
+- At 1% noise (n=6): B 0.9167, C-uncomputed 0.8660, C-kept 0.0164.
+- At 5% noise (n=6): B 0.6427, C-uncomputed 0.4964, C-kept 0.0174.
 
 ### Distributed-CNOT
 - Measured/classical-link conditions A and D: fidelity 0.5.
 - Local/coherent-link conditions B and C: fidelity 1.0 in the recorded ideal comparison.
-- At 5% noise: coherent-link C 0.82, local B 0.96.
+- At 5% noise: coherent-link C 0.8246, local B 0.9601.
 
 ### Recorded conclusion
 No tag-reasoning advantage was established. Coherence behaved as a networking/interconnect resource in the tested distributed operation. This is not evidence of a general reasoning advantage or general nonlocal computation advantage.
